@@ -128,7 +128,7 @@ class InitTest(BitcoinTestFramework):
                 'startup_args': ['-txindex=1'],
             },
             # Removing these files does not result in a startup error:
-            # 'indexes/blockfilter/basic/*.dat', 'indexes/blockfilter/basic/db/*.*', 'indexes/coinstatsindex/db/*.*',
+            # 'indexes/blockfilter/basic/db/*.*', 'indexes/coinstatsindex/db/*.*',
             # 'indexes/txindex/*.log', 'indexes/txindex/CURRENT', 'indexes/txindex/LOCK'
         ]
 
@@ -171,7 +171,7 @@ class InitTest(BitcoinTestFramework):
                 'startup_args': ['-txindex=1'],
             },
             # Perturbing these files does not result in a startup error:
-            # 'indexes/blockfilter/basic/*.dat', 'indexes/txindex/MANIFEST*', 'indexes/txindex/LOCK'
+            # 'indexes/txindex/MANIFEST*', 'indexes/txindex/LOCK'
         ]
 
         for round_info in deletion_rounds:

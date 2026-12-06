@@ -97,6 +97,18 @@ struct DBHashKey {
 
 static std::map<BlockFilterType, BlockFilterIndex> g_filter_indexes;
 
+static bool LookupOne(const CDBWrapper& db, const interfaces::BlockRef& block, DBVal& result)
+{
+    // First try the height entry, then the preserved hash entry for a stale block.
+    std::pair<uint256, DBVal> read_out;
+    if (!db.Read(DBHeightKey(block.height), read_out)) return false;
+    if (read_out.first == block.hash) {
+        result = std::move(read_out.second);
+        return true;
+    }
+    return db.Read(DBHashKey(block.hash), result);
+}
+
 BlockFilterIndex::BlockFilterIndex(std::unique_ptr<interfaces::Chain> chain, BlockFilterType filter_type,
                                    size_t n_cache_size, bool f_memory, bool f_wipe)
     : BaseIndex(std::move(chain), BlockFilterTypeName(filter_type) + " block filter index")
@@ -137,12 +149,12 @@ bool BlockFilterIndex::CustomInit(const std::optional<interfaces::BlockRef>& blo
     }
 
     if (block) {
-        auto op_last_header = ReadFilterHeader(block->height, block->hash);
-        if (!op_last_header) {
-            LogError("Cannot read last block filter header; index may be corrupted");
+        if (DBVal entry; LookupOne(*m_db, *block, entry) && ReadFilterFromDisk(entry.pos, entry.hash)) {
+            m_last_header = entry.header;
+        } else {
+            LogError("Cannot read %s tip %s; index may be corrupted", GetName(), block->hash.ToString());
             return false;
         }
-        m_last_header = *op_last_header;
     }
 
     return true;
@@ -172,7 +184,7 @@ bool BlockFilterIndex::CustomCommit(CDBBatch& batch)
     return true;
 }
 
-bool BlockFilterIndex::ReadFilterFromDisk(const FlatFilePos& pos, const uint256& hash, BlockFilter& filter) const
+bool BlockFilterIndex::ReadFilterFromDisk(const FlatFilePos& pos, const uint256& hash, BlockFilter* filter_out) const
 {
     AutoFile filein{m_filter_fileseq->Open(pos, true)};
     if (filein.IsNull()) {
@@ -188,7 +200,8 @@ bool BlockFilterIndex::ReadFilterFromDisk(const FlatFilePos& pos, const uint256&
             LogError("Checksum mismatch in filter decode.");
             return false;
         }
-        filter = BlockFilter(GetFilterType(), block_hash, std::move(encoded_filter), /*skip_decode_check=*/true);
+        BlockFilter filter{GetFilterType(), block_hash, std::move(encoded_filter), /*skip_decode_check=*/true}; // always validate encoded element count
+        if (filter_out) *filter_out = std::move(filter);
     }
     catch (const std::exception& e) {
         LogError("Failed to deserialize block filter from disk: %s", e.what());
@@ -255,22 +268,6 @@ size_t BlockFilterIndex::WriteFilterToDisk(FlatFilePos& pos, const BlockFilter& 
     return data_size;
 }
 
-std::optional<uint256> BlockFilterIndex::ReadFilterHeader(int height, const uint256& expected_block_hash)
-{
-    std::pair<uint256, DBVal> read_out;
-    if (!m_db->Read(DBHeightKey(height), read_out)) {
-        return std::nullopt;
-    }
-
-    if (read_out.first != expected_block_hash) {
-        LogError("previous block header belongs to unexpected block %s; expected %s",
-                 read_out.first.ToString(), expected_block_hash.ToString());
-        return std::nullopt;
-    }
-
-    return read_out.second.header;
-}
-
 bool BlockFilterIndex::CustomAppend(const interfaces::BlockInfo& block)
 {
     BlockFilter filter(m_filter_type, *Assert(block.data), *Assert(block.undo_data));
@@ -291,11 +288,13 @@ bool BlockFilterIndex::Write(const BlockFilter& filter, uint32_t block_height, c
     value.second.header = filter_header;
     value.second.pos = m_next_filter_pos;
 
-    if (!m_db->Write(DBHeightKey(block_height), value)) {
-        return false;
-    }
-
-    m_next_filter_pos.nPos += bytes_written;
+    FlatFilePos next_pos{m_next_filter_pos};
+    next_pos.nPos += bytes_written;
+    CDBBatch batch(*m_db);
+    batch.Write(DBHeightKey(block_height), value);
+    batch.Write(DB_FILTER_POS, next_pos);
+    if (!m_db->WriteBatch(batch)) return false;
+    m_next_filter_pos = next_pos;
     return true;
 }
 
@@ -334,33 +333,15 @@ bool BlockFilterIndex::CustomRemove(const interfaces::BlockInfo& block)
         return false;
     }
 
-    // The latest filter position gets written in Commit by the call to the BaseIndex::Rewind.
-    // But since this creates new references to the filter, the position should get updated here
-    // atomically as well in case Commit fails.
-    batch.Write(DB_FILTER_POS, m_next_filter_pos);
     if (!m_db->WriteBatch(batch)) return false;
 
-    // Update cached header to the previous block hash
-    m_last_header = *Assert(ReadFilterHeader(block.height - 1, *Assert(block.prev_hash)));
-    return true;
-}
-
-static bool LookupOne(const CDBWrapper& db, const CBlockIndex* block_index, DBVal& result)
-{
-    // First check if the result is stored under the height index and the value there matches the
-    // block hash. This should be the case if the block is on the active chain.
-    std::pair<uint256, DBVal> read_out;
-    if (!db.Read(DBHeightKey(block_index->nHeight), read_out)) {
+    if (DBVal entry; LookupOne(*m_db, {*Assert(block.prev_hash), block.height - 1}, entry)) {
+        m_last_header = entry.header;
+    } else {
+        LogError("previous block entry not found; expected %s", block.prev_hash->ToString());
         return false;
     }
-    if (read_out.first == block_index->GetBlockHash()) {
-        result = std::move(read_out.second);
-        return true;
-    }
-
-    // If value at the height index corresponds to an different block, the result will be stored in
-    // the hash index.
-    return db.Read(DBHashKey(block_index->GetBlockHash()), result);
+    return true;
 }
 
 static bool LookupRange(CDBWrapper& db, const std::string& index_name, int start_height,
@@ -425,11 +406,11 @@ static bool LookupRange(CDBWrapper& db, const std::string& index_name, int start
 bool BlockFilterIndex::LookupFilter(const CBlockIndex* block_index, BlockFilter& filter_out) const
 {
     DBVal entry;
-    if (!LookupOne(*m_db, block_index, entry)) {
+    if (!LookupOne(*m_db, {block_index->GetBlockHash(), block_index->nHeight}, entry)) {
         return false;
     }
 
-    return ReadFilterFromDisk(entry.pos, entry.hash, filter_out);
+    return ReadFilterFromDisk(entry.pos, entry.hash, &filter_out);
 }
 
 bool BlockFilterIndex::LookupFilterHeader(const CBlockIndex* block_index, uint256& header_out)
@@ -448,7 +429,7 @@ bool BlockFilterIndex::LookupFilterHeader(const CBlockIndex* block_index, uint25
     }
 
     DBVal entry;
-    if (!LookupOne(*m_db, block_index, entry)) {
+    if (!LookupOne(*m_db, {block_index->GetBlockHash(), block_index->nHeight}, entry)) {
         return false;
     }
 
@@ -473,7 +454,7 @@ bool BlockFilterIndex::LookupFilterRange(int start_height, const CBlockIndex* st
     filters_out.resize(entries.size());
     auto filter_pos_it = filters_out.begin();
     for (const auto& entry : entries) {
-        if (!ReadFilterFromDisk(entry.pos, entry.hash, *filter_pos_it)) {
+        if (!ReadFilterFromDisk(entry.pos, entry.hash, &*filter_pos_it)) {
             return false;
         }
         ++filter_pos_it;

@@ -829,6 +829,28 @@ candidate must rebuild that index. With the node stopped, remove only
 with `-coinstatsindex`. Rebuilding requires historical blocks; pruned nodes may
 need to obtain missing blocks. No index migration or automatic rebuild is added.
 
+Index recovery after unclean shutdowns
+-------------------------------------
+
+The optional block filter and coin statistics indexes now use preserved
+block-hash entries when a reorg has replaced their height entries. This fixes
+startup and subsequent rewind failures after a reorg followed by an unclean
+shutdown. The block filter index also saves each new filter entry together with
+the next write position, preventing writes after restart from overwriting
+filters still referenced by stale branches.
+
+The block filter index now checks the committed tip's filter data and checksum
+at startup. Missing or damaged data cause startup to fail with an index error;
+existing corruption is not repaired automatically. To rebuild an affected
+index, stop the node and remove only `indexes/blockfilter` or
+`indexes/coinstatsindex`, as appropriate, from the network's data directory,
+then restart with that index enabled. Rebuilding requires historical blocks;
+pruned nodes may need to download missing blocks again. Alternatively, disable
+the affected index to run without it (`-blockfilterindex=0` or
+`-coinstatsindex=0`; also disable `-peerblockfilters` when disabling block
+filters). These fixes do not guarantee recovery from arbitrary power-loss or
+storage corruption.
+
 Legacy wallet migration recovery
 --------------------------------
 

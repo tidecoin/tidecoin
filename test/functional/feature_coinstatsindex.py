@@ -444,6 +444,32 @@ class CoinStatsIndexTest(BitcoinTestFramework):
         self.sync_index_node()
         # Because of the unclean shutdown above, indexes reset to the point we last committed them to disk.
         assert_equal(index_node.getindexinfo()['coinstatsindex']['best_block_height'], committed_height)
+
+        self.log.info("Test an unclean restart followed by another two-block reorg")
+        self.generate(index_node, 3, sync_fun=self.no_op)
+        self.restart_node(1, extra_args=self.extra_args[1])
+        committed_tip = index_node.getbestblockhash()
+        fork_block = index_node.getblockhash(index_node.getblockcount() - 1)
+        index_node.invalidateblock(fork_block)
+        self.set_mocktime_after_blocks(index_node, committed_tip)
+        self.generatetoaddress(index_node, 2, getnewdestination()[2], sync_fun=self.no_op)
+        index_node.syncwithvalidationinterfacequeue()
+        index_node.kill_process()
+        self.start_node(1, extra_args=self.extra_args[1])
+        self.sync_index_node()
+        assert_equal(index_node.getbestblockhash(), committed_tip)
+
+        # The committed branch is restored, but its height entries were overwritten.
+        index_node.invalidateblock(fork_block)
+        self.set_mocktime_after_blocks(index_node, committed_tip)
+        self.generatetoaddress(index_node, 2, getnewdestination()[2], sync_fun=self.no_op)
+        index_node.syncwithvalidationinterfacequeue()
+        indexed = index_node.gettxoutsetinfo('muhash')
+        direct = index_node.gettxoutsetinfo(hash_type='muhash', use_index=False)
+        for key in ('bestblock', 'muhash', 'txouts', 'total_amount', 'bogosize'):
+            assert_equal(indexed[key], direct[key])
+        self.restart_node(1, extra_args=self.extra_args[1])
+        assert_equal(index_node.gettxoutsetinfo('muhash'), indexed)
         index_node.setmocktime(0)
 
 

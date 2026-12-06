@@ -14,6 +14,7 @@
 #include <test/util/blockfilter.h>
 #include <test/util/setup_common.h>
 #include <validation.h>
+#include <validationinterface.h>
 
 #include <boost/test/unit_test.hpp>
 #include <future>
@@ -207,6 +208,13 @@ BOOST_FIXTURE_TEST_CASE(blockfilter_index_initial_sync, BuildChainTestingSetup)
         CheckFilterLookups(filter_index, block_index, chainB_last_header, m_node.chainman->m_blockman);
     }
 
+    // Keep the committed locator on B while A overwrites its height entries.
+    auto& chainstate{m_node.chainman->ActiveChainstate()};
+    const auto current_tip{[&] { return Assert(WITH_LOCK(cs_main, return chainstate.m_chain.Tip())); }};
+    const auto* old_tip{current_tip()};
+    BOOST_REQUIRE(chainstate.ForceFlushStateToDisk());
+    m_node.validation_signals->SyncWithValidationInterfaceQueue();
+
     // Check that filters for stale blocks on A can be retrieved.
     chainA_last_header = last_header;
     for (size_t i = 0; i < 2; i++) {
@@ -267,6 +275,29 @@ BOOST_FIXTURE_TEST_CASE(blockfilter_index_initial_sync, BuildChainTestingSetup)
     filter_hashes.clear();
 
     filter_index.Interrupt();
+    filter_index.Stop();
+
+    // Restore chainstate to the committed tip without rolling back index writes.
+    BlockValidationState state;
+    BOOST_REQUIRE(chainstate.InvalidateBlock(state, current_tip()->pprev));
+    BOOST_REQUIRE(chainstate.ActivateBestChain(state));
+    BOOST_REQUIRE_EQUAL(current_tip(), old_tip);
+    m_node.validation_signals->SyncWithValidationInterfaceQueue();
+
+    BOOST_REQUIRE(filter_index.Init());
+    BOOST_REQUIRE(filter_index.GetSummary().best_block_hash == old_tip->GetBlockHash());
+    uint256 restarted_header{chainB_last_header};
+    CreateAndProcessBlock({}, coinbase_script_pub_key_A);
+    BOOST_REQUIRE(filter_index.BlockUntilSyncedToCurrentChain());
+    CheckFilterLookups(filter_index, current_tip(), restarted_header, m_node.chainman->m_blockman);
+
+    // Rewind through B's displaced height entry, then verify the next header's parent.
+    BOOST_REQUIRE(chainstate.InvalidateBlock(state, current_tip()));
+    BOOST_REQUIRE(chainstate.ActivateBestChain(state));
+    BOOST_REQUIRE_EQUAL(current_tip(), old_tip);
+    CreateAndProcessBlock({}, coinbase_script_pub_key_B);
+    BOOST_REQUIRE(filter_index.BlockUntilSyncedToCurrentChain());
+    CheckFilterLookups(filter_index, current_tip(), chainB_last_header, m_node.chainman->m_blockman);
     filter_index.Stop();
 }
 
