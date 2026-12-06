@@ -22,11 +22,21 @@
 #include <util/strencodings.h>
 
 #include <algorithm>
+#include <type_traits>
 #include <vector>
 
 #include <boost/test/unit_test.hpp>
 
 using namespace util::hex_literals;
+
+static_assert(!std::is_copy_constructible_v<AES256Encrypt> && !std::is_copy_assignable_v<AES256Encrypt>);
+static_assert(!std::is_copy_constructible_v<AES256Decrypt> && !std::is_copy_assignable_v<AES256Decrypt>);
+static_assert(!std::is_copy_constructible_v<AES256CBCEncrypt> && !std::is_copy_assignable_v<AES256CBCEncrypt>);
+static_assert(!std::is_copy_constructible_v<AES256CBCDecrypt> && !std::is_copy_assignable_v<AES256CBCDecrypt>);
+static_assert(!std::is_move_constructible_v<AES256Encrypt> && !std::is_move_assignable_v<AES256Encrypt>);
+static_assert(!std::is_move_constructible_v<AES256Decrypt> && !std::is_move_assignable_v<AES256Decrypt>);
+static_assert(!std::is_move_constructible_v<AES256CBCEncrypt> && !std::is_move_assignable_v<AES256CBCEncrypt>);
+static_assert(!std::is_move_constructible_v<AES256CBCDecrypt> && !std::is_move_assignable_v<AES256CBCDecrypt>);
 
 namespace crypto_tests {
 struct CryptoTest : BasicTestingSetup {

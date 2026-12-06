@@ -331,7 +331,7 @@ RPCHelpMan lockunspent()
         outputs.push_back(outpt);
     }
 
-    // Atomically set (un)locked status for the outputs.
+    // Apply changes one output at a time; earlier changes remain if a later write fails.
     for (const COutPoint& outpt : outputs) {
         if (fUnlock) {
             if (!pwallet->UnlockCoin(outpt)) throw JSONRPCError(RPC_WALLET_ERROR, "Unlocking coin failed");

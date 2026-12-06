@@ -582,6 +582,47 @@ BOOST_AUTO_TEST_CASE(PQHDSeedRemovalBlockedForMixedDescriptorPaths)
     BOOST_CHECK(util::ErrorString(remove_result).original.find("Cannot remove PQHD seed referenced by wallet descriptors") != std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(PQHDSeedRemovalRequiresUnlockedWallet)
+{
+    REQUIRE_WALLET_TESTS_ENABLED();
+    std::unique_ptr<interfaces::Chain>& chain = m_node.chain;
+
+    CWallet wallet(chain.get(), "", CreateMockableWalletDatabase());
+    wallet.m_keypool_size = 1;
+    LOCK(wallet.cs_wallet);
+    wallet.SetWalletFlag(WALLET_FLAG_DESCRIPTORS);
+    wallet.SetupDescriptorScriptPubKeyMans();
+
+    const SecureString passphrase{"passphrase"};
+    BOOST_REQUIRE(wallet.EncryptWallet(passphrase));
+    BOOST_REQUIRE(wallet.Unlock(passphrase));
+
+    std::array<unsigned char, 32> imported_seed_material{};
+    imported_seed_material.fill(0x25);
+    const auto import_result = wallet.ImportPQHDSeed(imported_seed_material);
+    BOOST_REQUIRE(import_result);
+    const uint256 imported_seed_id = import_result->seed_id;
+
+    BOOST_REQUIRE(wallet.Lock());
+    const auto locked_result = wallet.RemovePQHDSeed(imported_seed_id);
+    BOOST_REQUIRE(!locked_result);
+    BOOST_CHECK(locked_result.error_code == PQHDErrorCode::UnlockNeeded);
+    BOOST_CHECK(util::ErrorString(locked_result).original.find("Wallet must be unlocked to remove a PQHD seed") != std::string::npos);
+    BOOST_CHECK(wallet.HavePQHDSeed(imported_seed_id));
+
+    // A refusal unrelated to the lock keeps its generic code.
+    const auto policy = wallet.GetPQHDPolicy();
+    BOOST_REQUIRE(policy);
+    const auto default_result = wallet.RemovePQHDSeed(policy->default_seed_id);
+    BOOST_REQUIRE(!default_result);
+    BOOST_CHECK(default_result.error_code == PQHDErrorCode::Generic);
+
+    BOOST_REQUIRE(wallet.Unlock(passphrase));
+    const auto unlocked_result = wallet.RemovePQHDSeed(imported_seed_id);
+    BOOST_CHECK(unlocked_result);
+    BOOST_CHECK(!wallet.HavePQHDSeed(imported_seed_id));
+}
+
 BOOST_AUTO_TEST_CASE(PQHDSeedImportRollsBackOnPolicyWriteFailure)
 {
     REQUIRE_WALLET_TESTS_ENABLED();

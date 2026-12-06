@@ -80,7 +80,11 @@ RPCHelpMan importprunedfunds()
 
     CTransactionRef tx_ref = MakeTransactionRef(tx);
     if (pwallet->IsMine(*tx_ref)) {
-        pwallet->AddToWallet(std::move(tx_ref), TxStateConfirmed{merkleBlock.header.GetHash(), height, static_cast<int>(txnIndex)});
+        // Write even if the wallet already has the transaction in memory, as a previous write may have failed.
+        const auto always_write{[](CWalletTx&, bool) { return true; }};
+        if (!pwallet->AddToWallet(std::move(tx_ref), TxStateConfirmed{merkleBlock.header.GetHash(), height, static_cast<int>(txnIndex)}, always_write)) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "DB error adding transaction to wallet, write failed");
+        }
         return UniValue::VNULL;
     }
 

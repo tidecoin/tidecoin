@@ -24,6 +24,7 @@ add_library(tidecoin_crypto STATIC EXCLUDE_FROM_ALL
   yespower/yespower-opt.c
   yespower/tidecoin_pow.cpp
   ../support/cleanse.cpp
+  ../support/lockedpool.cpp
 )
 set_target_properties(tidecoin_crypto PROPERTIES
   C_STANDARD 11

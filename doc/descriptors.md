@@ -69,6 +69,7 @@ Parser context rules:
 - `multi(...)` / `sortedmulti(...)`: top-level, inside `sh(...)`, inside
   `wsh(...)`, and inside `wsh512(...)`.
 - Miniscript expressions are accepted only inside `wsh(...)` or `wsh512(...)`.
+  They do not accept `pqhd(...)` keys; see the PQHD key expression below.
 
 ## KEY Expressions
 
@@ -132,6 +133,14 @@ Rules enforced by parser:
 - `scheme` must fit in `uint8` and be a recognized PQ scheme prefix.
 - `change` must be `0` or `1`.
 - Multipath derivation (`<...;...>`) is not supported in `pqhd(...)`.
+
+Inside `wsh(...)` and `wsh512(...)`, a `pqhd(...)` key is accepted in
+`pk(KEY)`, `pkh(KEY)`, `multi(...)` and `sortedmulti(...)`. Other Miniscript
+expressions, such as `and_v(...)`, `or_d(...)` and `thresh(...)`, currently
+accept only raw public keys and WIF private keys. A `pqhd(...)` key there is
+rejected with `Key must be a valid PQ prefixed public key or WIF private key`.
+A policy built from fixed keys has a single address, because it has no ranged
+key.
 
 Recognized scheme prefixes are currently `7, 8, 9, 10, 11`.
 

@@ -53,6 +53,101 @@ static_assert(WALLET_INCREMENTAL_RELAY_FEE >= DEFAULT_INCREMENTAL_RELAY_FEE, "wa
 
 BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
 
+BOOST_FIXTURE_TEST_CASE(lock_coin_write_failure, TestingSetup)
+{
+    REQUIRE_WALLET_TESTS_ENABLED();
+    CWallet wallet{m_node.chain.get(), "", CreateMockableWalletDatabase()};
+    auto& database{GetMockableDatabase(wallet)};
+    const COutPoint coin{Txid::FromUint256(uint256{1}), 0};
+    LOCK(wallet.cs_wallet);
+
+    database.m_pass = false;
+    BOOST_CHECK(!wallet.LockCoin(coin, /*persist=*/true));
+    BOOST_CHECK(!wallet.IsLockedCoin(coin));
+    BOOST_CHECK(database.m_records.empty());
+
+    database.m_pass = true;
+    BOOST_REQUIRE(wallet.LockCoin(coin, /*persist=*/true));
+    BOOST_CHECK(wallet.IsLockedCoin(coin));
+    const auto records{database.m_records};
+    BOOST_REQUIRE_EQUAL(records.size(), 1U);
+
+    database.m_pass = false;
+    BOOST_CHECK(!wallet.UnlockCoin(coin));
+    BOOST_CHECK(wallet.IsLockedCoin(coin));
+    BOOST_CHECK(database.m_records == records);
+
+    database.m_pass = true;
+    BOOST_CHECK(wallet.UnlockCoin(coin));
+    BOOST_CHECK(!wallet.IsLockedCoin(coin));
+    BOOST_CHECK(database.m_records.empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(lock_coin_persistence, TestingSetup)
+{
+    REQUIRE_WALLET_TESTS_ENABLED();
+    CWallet wallet{m_node.chain.get(), "", CreateMockableWalletDatabase()};
+    auto& database{GetMockableDatabase(wallet)};
+    const COutPoint coin{Txid::FromUint256(uint256{1}), 0};
+    LOCK(wallet.cs_wallet);
+
+    // A failed promotion must leave the original temporary lock intact.
+    BOOST_REQUIRE(wallet.LockCoin(coin, /*persist=*/false));
+    database.m_pass = false;
+    BOOST_CHECK(!wallet.LockCoin(coin, /*persist=*/true));
+    BOOST_CHECK(wallet.IsLockedCoin(coin));
+    BOOST_CHECK(database.m_records.empty());
+    BOOST_CHECK(wallet.UnlockCoin(coin));
+    BOOST_CHECK(!wallet.IsLockedCoin(coin));
+
+    for (bool unlock_all : {false, true}) {
+        database.m_pass = true;
+        BOOST_REQUIRE(wallet.LockCoin(coin, /*persist=*/false));
+        BOOST_REQUIRE(wallet.LockCoin(coin, /*persist=*/true));
+        BOOST_REQUIRE_EQUAL(database.m_records.size(), 1U);
+        // Internal callers may request a temporary lock on an already persistent lock.
+        BOOST_REQUIRE(wallet.LockCoin(coin, /*persist=*/false));
+        database.m_pass = false;
+        BOOST_CHECK(!(unlock_all ? wallet.UnlockAllCoins() : wallet.UnlockCoin(coin)));
+        BOOST_CHECK(wallet.IsLockedCoin(coin));
+        BOOST_CHECK_EQUAL(database.m_records.size(), 1U);
+        database.m_pass = true;
+        BOOST_CHECK(unlock_all ? wallet.UnlockAllCoins() : wallet.UnlockCoin(coin));
+        BOOST_CHECK(!wallet.IsLockedCoin(coin));
+        BOOST_CHECK(database.m_records.empty());
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(unlock_all_coins_write_failure, TestingSetup)
+{
+    REQUIRE_WALLET_TESTS_ENABLED();
+    CWallet wallet{m_node.chain.get(), "", CreateMockableWalletDatabase()};
+    auto& database{GetMockableDatabase(wallet)};
+    const Txid txid{Txid::FromUint256(uint256{1})};
+    const COutPoint persistent_first{txid, 0}, temporary{txid, 1}, persistent_last{txid, 2};
+    LOCK(wallet.cs_wallet);
+
+    BOOST_REQUIRE(wallet.LockCoin(persistent_first, /*persist=*/true));
+    BOOST_REQUIRE(wallet.LockCoin(temporary, /*persist=*/false));
+    BOOST_REQUIRE(wallet.LockCoin(persistent_last, /*persist=*/true));
+    const auto records{database.m_records};
+    BOOST_REQUIRE_EQUAL(records.size(), 2U);
+
+    database.m_pass = false;
+    BOOST_CHECK(!wallet.UnlockAllCoins());
+    BOOST_CHECK(wallet.IsLockedCoin(persistent_first));
+    BOOST_CHECK(!wallet.IsLockedCoin(temporary));
+    BOOST_CHECK(wallet.IsLockedCoin(persistent_last));
+    BOOST_CHECK(database.m_records == records);
+
+    database.m_pass = true;
+    BOOST_CHECK(wallet.UnlockAllCoins());
+    BOOST_CHECK(!wallet.IsLockedCoin(persistent_first));
+    BOOST_CHECK(!wallet.IsLockedCoin(persistent_last));
+    BOOST_CHECK(database.m_records.empty());
+    BOOST_CHECK(wallet.UnlockAllCoins());
+}
+
 static CMutableTransaction TestSimpleSpend(const CTransaction& from, uint32_t index, const CKey& key, const CScript& pubkey)
 {
     CMutableTransaction mtx;

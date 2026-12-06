@@ -266,6 +266,7 @@ void CoinsResult::Clear() {
     coins.clear();
     total_amount = 0;
     total_effective_amount.reset();
+    bump_fees_unavailable = false;
 }
 
 void CoinsResult::Erase(const std::unordered_set<COutPoint, SaltedOutpointHasher>& coins_to_remove)
@@ -352,6 +353,11 @@ static int64_t GetTransactionWeightLimit(const CWallet& wallet, const CCoinContr
 }
 
 // Fetch and validate the coin control selected inputs.
+bilingual_str BumpFeesUnavailableError()
+{
+    return _("Failed to calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions.");
+}
+
 // Coins could be internal (from the wallet) or external.
 util::Result<PreSelectedInputs> FetchSelectedInputs(const CWallet& wallet, const CCoinControl& coin_control,
                                             const CoinSelectionParams& coin_selection_params)
@@ -420,7 +426,9 @@ util::Result<PreSelectedInputs> FetchSelectedInputs(const CWallet& wallet, const
 
         /* Set some defaults for depth, solvable, safe, time, and from_me as these don't matter for preset inputs since no selection is being done. */
         COutput output(outpoint, txout, /*depth=*/0, input_bytes, /*solvable=*/true, /*safe=*/true, /*time=*/0, /*from_me=*/false, coin_selection_params.m_effective_feerate);
-        output.ApplyBumpFee(map_of_bump_fees.at(output.outpoint));
+        const auto bump_fee{map_of_bump_fees.find(output.outpoint)};
+        if (bump_fee == map_of_bump_fees.end()) return util::Error{BumpFeesUnavailableError()};
+        output.ApplyBumpFee(bump_fee->second);
         result.Insert(output, coin_selection_params.m_subtract_fee_outputs);
     }
     return result;
@@ -509,7 +517,7 @@ CoinsResult AvailableCoins(const CWallet& wallet,
             }
 
             if (nDepth == 0 && params.check_version_trucness) {
-                if (coinControl->m_version == TRUC_VERSION) {
+                if (coinControl && coinControl->m_version == TRUC_VERSION) {
                     if (wtx.tx->version != TRUC_VERSION) continue;
                     // this unconfirmed v3 transaction already has a child
                     if (wtx.truc_child_in_mempool.has_value()) continue;
@@ -630,7 +638,12 @@ CoinsResult AvailableCoins(const CWallet& wallet,
 
         for (auto& [_, outputs] : result.coins) {
             for (auto& output : outputs) {
-                output.ApplyBumpFee(map_of_bump_fees.at(output.outpoint));
+                const auto bump_fee{map_of_bump_fees.find(output.outpoint)};
+                if (bump_fee == map_of_bump_fees.end()) {
+                    result.bump_fees_unavailable = true;
+                    return result;
+                }
+                output.ApplyBumpFee(bump_fee->second);
             }
         }
     }
@@ -911,7 +924,7 @@ util::Result<SelectionResult> ChooseSelectionResult(interfaces::Chain& chain, co
         }
         std::optional<CAmount> combined_bump_fee = chain.calculateCombinedBumpFee(outpoints, coin_selection_params.m_effective_feerate);
         if (!combined_bump_fee.has_value()) {
-            return util::Error{_("Failed to calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions.")};
+            return util::Error{BumpFeesUnavailableError()};
         }
         CAmount bump_fee_overestimate = summed_bump_fees - combined_bump_fee.value();
         if (bump_fee_overestimate) {
@@ -1372,6 +1385,7 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     CoinsResult available_coins;
     if (coin_control.m_allow_other_inputs) {
         available_coins = AvailableCoins(wallet, &coin_control, coin_selection_params.m_effective_feerate);
+        if (available_coins.bump_fees_unavailable) return util::Error{BumpFeesUnavailableError()};
     }
 
     std::optional<SelectionResult> selection;

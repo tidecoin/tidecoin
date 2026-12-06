@@ -9,7 +9,7 @@ from hashlib import sha512
 
 from test_framework.address import script_to_p2sh
 from test_framework.descriptors import descsum_create
-from test_framework.messages import SEQUENCE_FINAL
+from test_framework.messages import COIN, SEQUENCE_FINAL
 from test_framework.script import CScript, OP_1, OP_CHECKSIG
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -47,7 +47,7 @@ class SendallTest(BitcoinTestFramework):
 
     def assert_tx_has_output(self, tx, addr, value=None):
         for output in tx["decoded"]["vout"]:
-            if addr == output["scriptPubKey"]["address"] and value is None or value == output["value"]:
+            if addr == output["scriptPubKey"]["address"] and (value is None or value == output["value"]):
                 return
         raise AssertionError("Output to {} not present or wrong amount".format(addr))
 
@@ -147,16 +147,30 @@ class SendallTest(BitcoinTestFramework):
         self.assert_balance_swept_completely(tx_from_wallet, pre_sendall_balance)
 
     @cleanup
+    def sendall_uppercase_address(self):
+        self.log.info("Testing sendall to an uppercase bech32 address without amount")
+        pre_sendall_balance = self.add_utxos([10, 11])
+        tx_from_wallet = self.test_sendall_success(sendall_args=[self.remainder_target.upper()])
+
+        self.assert_tx_has_outputs(tx=tx_from_wallet,
+            expected_outputs=[
+                {"address": self.remainder_target, "value": pre_sendall_balance + tx_from_wallet["fee"]}
+            ]
+        )
+        self.assert_balance_swept_completely(tx_from_wallet, pre_sendall_balance)
+
+    @cleanup
     def sendall_split(self):
         self.log.info("Testing sendall where two recipients have unspecified amount")
         pre_sendall_balance = self.add_utxos([1, 2, 3, 15])
         tx_from_wallet = self.test_sendall_success([self.remainder_target, self.split_target])
 
-        half = (pre_sendall_balance + tx_from_wallet["fee"]) / 2
+        total_sats = int((pre_sendall_balance + tx_from_wallet["fee"]) * COIN)
+        half_sats, remainder = divmod(total_sats, 2)
         self.assert_tx_has_outputs(tx_from_wallet,
             expected_outputs = [
-                { "address": self.split_target, "value": half },
-                { "address": self.remainder_target, "value": half }
+                { "address": self.split_target, "value": Decimal(half_sats) / COIN },
+                { "address": self.remainder_target, "value": Decimal(half_sats + remainder) / COIN }
             ]
         )
         self.assert_balance_swept_completely(tx_from_wallet, pre_sendall_balance)
@@ -554,6 +568,9 @@ class SendallTest(BitcoinTestFramework):
 
         # Basic sweep: everything to one address
         self.sendall_two_utxos()
+
+        # Sendall to an uppercase bech32 address
+        self.sendall_uppercase_address()
 
         # Split remainder to two addresses with equal amounts
         self.sendall_split()

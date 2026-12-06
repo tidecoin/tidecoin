@@ -9,8 +9,10 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_greater_than_or_equal,
     assert_equal,
+    assert_raises_rpc_error,
     find_vout_for_address,
 )
+from test_framework.wallet import MiniWallet
 
 class UnconfirmedInputTest(BitcoinTestFramework):
     def set_test_params(self):
@@ -464,6 +466,100 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         wallet.unloadwallet()
 
 
+    # Bump fees cannot be calculated when the clusters of the wallet's unconfirmed coins hold more
+    # than 500 transactions in total. Funding must then fail with a clear error.
+    def test_bump_fees_unavailable(self):
+        self.log.info("Start test with unconfirmed coins in clusters too large for bump fee calculation")
+        node = self.nodes[0]
+        node.createwallet("bump_fees_unavailable")
+        wallet = node.get_wallet_rpc("bump_fees_unavailable")
+        other_party = MiniWallet(node)
+        error = "Failed to calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions."
+
+        # Each cluster stays below the mempool cluster limit of 64 transactions.
+        payments = 8
+        parents_per_cluster = 31
+        for _ in range(payments):
+            self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=2)
+        self.def_wallet.sendtoaddress(address=other_party.get_address(), amount=10)
+        self.generate(node, 1)
+        other_party.rescan_utxos()
+        confirmed_utxos = other_party.send_self_transfer_multi(from_node=node, num_outputs=payments * parents_per_cluster)["new_utxos"]
+        self.generate(node, 1)
+
+        # The wallet pays the other party from each confirmed coin and keeps unconfirmed change.
+        received = []
+        change = []
+        for coin in wallet.listunspent():
+            txid = wallet.send(outputs=[{other_party.get_address(): 1}], options={"inputs": [{"txid": coin["txid"], "vout": coin["vout"]}], "add_inputs": False})["txid"]
+            paid_vout = find_vout_for_address(node, txid, other_party.get_address())
+            received.append({"txid": txid, "vout": paid_vout, "value": Decimal(1)})
+            change.append({"txid": txid, "vout": 1 - paid_vout})
+        assert_equal(len(change), payments)
+        destination = wallet.getnewaddress()
+        wallet.walletcreatefundedpsbt([], [{destination: 0.01}])
+        wallet.walletcreatefundedpsbt(change, [{destination: 0.01}], 0, {"add_inputs": False})
+
+        # The other party attaches each payment to a group of its own unconfirmed transactions.
+        for index, payment in enumerate(received):
+            group = confirmed_utxos[index * parents_per_cluster:(index + 1) * parents_per_cluster]
+            parents = [other_party.send_self_transfer_multi(from_node=node, utxos_to_spend=[utxo], num_outputs=2)["new_utxos"] for utxo in group]
+            other_party.send_self_transfer_multi(from_node=node, utxos_to_spend=[payment, parents[0][0]])
+            for i in range(parents_per_cluster - 1):
+                other_party.send_self_transfer_multi(from_node=node, utxos_to_spend=[parents[i][1], parents[i + 1][0]])
+            if index == 1:
+                # Two clusters exceed the limit when joined, but bump fee calculation still works.
+                self.log.info("sendall rejects oversized clusters without changing wallet state")
+                balances = wallet.getbalances()
+                txcount = wallet.getwalletinfo()["txcount"]
+                unspent = wallet.listunspent(0)
+                mempool = set(node.getrawmempool())
+                for explicit_inputs in (False, True):
+                    for add_to_wallet in (False, True):
+                        options = {"add_to_wallet": add_to_wallet, "lock_unspents": True}
+                        if explicit_inputs:
+                            options["inputs"] = change[:2]
+                        assert_raises_rpc_error(
+                            -4, "too many unconfirmed transactions in cluster",
+                            wallet.sendall, [destination], options=options,
+                        )
+                        assert_equal(wallet.getbalances(), balances)
+                        assert_equal(wallet.getwalletinfo()["txcount"], txcount)
+                        assert_equal(wallet.listunspent(0), unspent)
+                        assert_equal(wallet.listlockunspent(), [])
+                        assert_equal(set(node.getrawmempool()), mempool)
+        assert_equal(node.getmempoolinfo()["size"], payments * (1 + 2 * parents_per_cluster))
+
+        # Automatically selected coins
+        assert_raises_rpc_error(-4, error, wallet.walletcreatefundedpsbt, [], [{destination: 0.01}])
+        assert_raises_rpc_error(-6, error, wallet.sendtoaddress, destination, 0.01)
+        assert_raises_rpc_error(-4, error, wallet.sendall, [destination])
+        # Preset coins
+        assert_raises_rpc_error(-4, error, wallet.walletcreatefundedpsbt, change, [{destination: 0.01}], 0, {"add_inputs": False})
+        assert_raises_rpc_error(-4, error, wallet.sendall, [destination], None, None, None, {"inputs": change, "add_to_wallet": False})
+        # One preset coin depends on a single cluster, which is small enough.
+        wallet.walletcreatefundedpsbt(change[:1], [{destination: 0.01}], 0, {"add_inputs": False})
+        assert wallet.sendall([destination], None, None, None, {"inputs": change[:1], "add_to_wallet": False})["complete"]
+        # Calls that do not fund a transaction are unaffected.
+        assert_equal(len(wallet.listunspent(0)), payments)
+        assert_equal(wallet.getbalances()["mine"]["trusted"], sum(coin["amount"] for coin in wallet.listunspent(0)))
+
+        # Disabling the wallet preflight still permits constructing a transaction over the limit.
+        self.restart_node(0, extra_args=["-walletrejectlongchains=0"])
+        node.loadwallet("bump_fees_unavailable")
+        wallet = node.get_wallet_rpc("bump_fees_unavailable")
+        self.wait_until(lambda: node.getmempoolinfo()["loaded"])
+        node.syncwithvalidationinterfacequeue()
+        assert wallet.sendall([destination], options={"inputs": change[:2], "add_to_wallet": False})["complete"]
+
+        # Funding works again once the transactions confirm.
+        self.generate(node, 1)
+        assert_equal(node.getmempoolinfo()["size"], 0)
+        wallet.sendtoaddress(destination, 0.01)
+        self.generate(node, 1)
+        wallet.unloadwallet()
+        self.restart_node(0)
+
     def run_test(self):
         self.log.info("Starting UnconfirmedInputTest!")
         self.target_fee_rate = 30
@@ -501,6 +597,8 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.test_confirmed_and_unconfirmed_parent()
 
         self.test_external_input_unconfirmed_low()
+
+        self.test_bump_fees_unavailable()
 
 if __name__ == '__main__':
     UnconfirmedInputTest(__file__).main()

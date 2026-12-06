@@ -1463,9 +1463,8 @@ BOOST_AUTO_TEST_CASE(message_sign)
     BOOST_CHECK_MESSAGE(!MessageSign(privkey, message, generated_signature),
         "Sign with an invalid private key");
 
-    for (const auto scheme : {pq::SchemeId::FALCON_512, pq::SchemeId::FALCON_1024,
-                             pq::SchemeId::MLDSA_44, pq::SchemeId::MLDSA_65, pq::SchemeId::MLDSA_87}) {
-        privkey.MakeNewKey(scheme);
+    for (const auto* scheme : pq::kKnownSchemes) {
+        privkey.MakeNewKey(scheme->id);
         BOOST_REQUIRE(privkey.IsValid());
         BOOST_REQUIRE(MessageSign(privkey, message, generated_signature));
         const auto pubkey = privkey.GetPubKey();

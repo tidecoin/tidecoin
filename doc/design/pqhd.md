@@ -371,6 +371,7 @@ Removal behavior (`RemovePQHDSeed`):
 - cannot remove last seed
 - cannot remove default receive/change seed
 - cannot remove seed referenced by existing descriptors
+- an encrypted wallet must be unlocked
 
 ## 10. Wallet Descriptor Provisioning
 

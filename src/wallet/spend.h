@@ -69,6 +69,9 @@ struct CoinsResult {
     CAmount GetTotalAmount() { return total_amount; }
     std::optional<CAmount> GetEffectiveTotalAmount() { return total_effective_amount; }
 
+    /** Whether requested bump fees could not be calculated for these coins. */
+    bool bump_fees_unavailable{false};
+
 private:
     /** Sum of all available coins raw value */
     CAmount total_amount{0};
@@ -94,8 +97,12 @@ struct CoinFilterParams {
     bool check_version_trucness{true};
 };
 
+/** Error for unconfirmed coins whose bump fees cannot be calculated. */
+bilingual_str BumpFeesUnavailableError();
+
 /**
  * Populate the CoinsResult struct with vectors of available COutputs, organized by OutputType.
+ * When a feerate is given and bump fees cannot be calculated, bump_fees_unavailable is set.
  */
 CoinsResult AvailableCoins(const CWallet& wallet,
                            const CCoinControl* coinControl = nullptr,

@@ -55,7 +55,6 @@ add_library(tidecoinkernel
   ../script/sigcache.cpp
   ../script/solver.cpp
   ../streams.cpp
-  ../support/lockedpool.cpp
   ../sync.cpp
   ../txdb.cpp
   ../txgraph.cpp

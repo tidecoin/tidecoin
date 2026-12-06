@@ -143,6 +143,19 @@ class WalletTest(BitcoinTestFramework):
         self.nodes[2].loadwallet(self.default_wallet_name)
         assert_equal(len(self.nodes[2].listlockunspent()), 0)
 
+        # Promoting a temporary lock must allow either unlock path to erase it without a reload first.
+        for unlock_all in (False, True):
+            assert_equal(self.nodes[2].lockunspent(False, [unspent_0]), True)
+            assert_equal(self.nodes[2].lockunspent(False, [unspent_0], True), True)
+            if unlock_all:
+                assert_equal(self.nodes[2].lockunspent(True), True)
+            else:
+                assert_equal(self.nodes[2].lockunspent(True, [unspent_0]), True)
+            assert_equal(self.nodes[2].listlockunspent(), [])
+            self.nodes[2].unloadwallet(self.default_wallet_name)
+            self.nodes[2].loadwallet(self.default_wallet_name)
+            assert_equal(self.nodes[2].listlockunspent(), [])
+
         # Locking non-persistently, then re-locking persistently, is allowed
         self.nodes[2].lockunspent(False, [unspent_0])
         self.nodes[2].lockunspent(False, [unspent_0], True)

@@ -596,7 +596,8 @@ static RPCHelpMan removepqhdseed()
 {
     return RPCHelpMan{
         "removepqhdseed",
-        "Remove a non-default PQHD seed that is not referenced by existing wallet descriptors.\n",
+        "Remove a non-default PQHD seed that is not referenced by existing wallet descriptors.\n"
+        "An encrypted wallet must be unlocked. The removed seed cannot be recovered from this wallet.\n",
         {
             {"seed_id", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "SeedID32 to remove"},
         },
@@ -620,7 +621,7 @@ static RPCHelpMan removepqhdseed()
     LOCK(pwallet->cs_wallet);
     auto result = pwallet->RemovePQHDSeed(seed_id);
     if (!result) {
-        throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(result).original);
+        throw PQHDOperationError(result);
     }
 
     UniValue out(UniValue::VOBJ);

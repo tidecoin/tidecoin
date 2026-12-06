@@ -46,7 +46,7 @@ bool CPubKey::Recover(const uint256 &hash, const std::vector<unsigned char>& vch
     //   sig = signature_bytes || pubkey_bytes_without_prefix
     //
     // This function recovers by trying each known scheme and verifying.
-    for (const pq::SchemeInfo* scheme : {&pq::kFalcon512Info, &pq::kFalcon1024Info, &pq::kMLDSA44Info, &pq::kMLDSA65Info, &pq::kMLDSA87Info}) {
+    for (const pq::SchemeInfo* scheme : pq::kKnownSchemes) {
         const size_t raw_pk_len = scheme->pubkey_bytes;
         if (vchSig.size() <= raw_pk_len) {
             continue;

@@ -25,6 +25,42 @@
 namespace wallet {
 BOOST_FIXTURE_TEST_SUITE(spend_tests, WalletTestingSetup)
 
+BOOST_FIXTURE_TEST_CASE(available_coins_without_coin_control, TestChain100Setup)
+{
+    REQUIRE_WALLET_TESTS_ENABLED();
+    CreateAndProcessBlock({}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
+
+    const CCoinControl default_control;
+    for (const auto version : {default_control.m_version, TRUC_VERSION}) {
+        auto wallet = CreateSyncedWallet(*m_node.chain, WITH_LOCK(Assert(m_node.chainman)->GetMutex(), return m_node.chainman->ActiveChain()), coinbaseKey);
+        LOCK(wallet->cs_wallet);
+        CMutableTransaction tx;
+        tx.version = version;
+        tx.vin.emplace_back(m_coinbase_txns.front()->GetHash(), 0);
+        tx.vout.emplace_back(COIN, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
+        const COutPoint outpoint{tx.GetHash(), 0};
+        const auto* wtx = wallet->AddToWallet(MakeTransactionRef(tx), TxStateInMempool{});
+        BOOST_REQUIRE(wtx);
+        BOOST_REQUIRE(wtx->InMempool());
+        BOOST_REQUIRE_EQUAL(wallet->GetTxDepthInMainChain(*wtx), 0);
+
+        const auto contains_output = [&](const CoinsResult& coins) {
+            const auto outputs = coins.All();
+            return std::any_of(outputs.begin(), outputs.end(), [&](const COutput& output) { return output.outpoint == outpoint; });
+        };
+        // Both versions pass the other filters, including trust of our own unconfirmed change.
+        CoinFilterParams filter;
+        filter.check_version_trucness = false;
+        BOOST_REQUIRE(contains_output(AvailableCoins(*wallet, nullptr, std::nullopt, filter)));
+
+        auto expected = AvailableCoins(*wallet, &default_control);
+        auto coins = AvailableCoins(*wallet);
+        BOOST_CHECK_EQUAL(contains_output(coins), version != TRUC_VERSION);
+        BOOST_CHECK_EQUAL(coins.Size(), expected.Size());
+        BOOST_CHECK_EQUAL(coins.GetTotalAmount(), expected.GetTotalAmount());
+    }
+}
+
 BOOST_AUTO_TEST_CASE(long_chain_error_uses_remaining_amount)
 {
     LOCK2(cs_main, m_wallet.cs_wallet);
@@ -448,6 +484,15 @@ BOOST_AUTO_TEST_CASE(recipient_total_rejects_sum_above_max_money)
     const auto one_output = CreateTransaction(m_wallet, {one}, /*change_pos=*/std::nullopt, coin_control);
     BOOST_CHECK(!one_output);
     BOOST_CHECK(util::ErrorString(one_output).original.find("Insufficient funds") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(coins_result_clear_resets_bump_fee_state)
+{
+    REQUIRE_WALLET_TESTS_ENABLED();
+    CoinsResult coins;
+    coins.bump_fees_unavailable = true;
+    coins.Clear();
+    BOOST_CHECK(!coins.bump_fees_unavailable);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

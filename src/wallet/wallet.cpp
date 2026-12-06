@@ -2259,7 +2259,7 @@ PQHDResult<void> CWallet::SetPQHDSeedDefaults(const uint256& receive_seed_id, co
     return {};
 }
 
-util::Result<void> CWallet::RemovePQHDSeed(const uint256& seed_id)
+PQHDResult<void> CWallet::RemovePQHDSeed(const uint256& seed_id)
 {
     AssertLockHeld(cs_wallet);
     if (!IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
@@ -2291,6 +2291,9 @@ util::Result<void> CWallet::RemovePQHDSeed(const uint256& seed_id)
             return util::Error{Untranslated("Cannot remove PQHD seed referenced by wallet descriptors")};
         }
     }
+    if (IsLocked()) {
+        return {util::Error{Untranslated("Wallet must be unlocked to remove a PQHD seed")}, PQHDErrorCode::UnlockNeeded};
+    }
 
     WalletBatch batch(GetDatabase());
     const bool erased = it->second.encrypted ? batch.EraseCryptedPQHDSeed(seed_id) : batch.ErasePQHDSeed(seed_id);
@@ -2300,7 +2303,7 @@ util::Result<void> CWallet::RemovePQHDSeed(const uint256& seed_id)
     CleanseAndClearVector(it->second.seed);
     m_pqhd_seeds.erase(it);
     m_pqhd_seed_ids.Erase(seed_id);
-    return util::Result<void>();
+    return {};
 }
 
 int CWallet::GetTargetHeightForOutputs() const
@@ -3358,17 +3361,19 @@ util::Result<void> CWallet::DisplayAddress(const CTxDestination& dest)
 void CWallet::LoadLockedCoin(const COutPoint& coin, bool persistent)
 {
     AssertLockHeld(cs_wallet);
-    m_locked_coins.emplace(coin, persistent);
+    auto [it, inserted] = m_locked_coins.emplace(coin, persistent);
+    // Promote temporary locks without downgrading an existing persistent lock.
+    if (!inserted && persistent) it->second = true;
 }
 
 bool CWallet::LockCoin(const COutPoint& output, bool persist)
 {
     AssertLockHeld(cs_wallet);
-    LoadLockedCoin(output, persist);
     if (persist) {
         WalletBatch batch(GetDatabase());
-        return batch.WriteLockedUTXO(output);
+        if (!batch.WriteLockedUTXO(output)) return false;
     }
+    LoadLockedCoin(output, persist);
     return true;
 }
 
@@ -3378,11 +3383,11 @@ bool CWallet::UnlockCoin(const COutPoint& output)
     auto locked_coin_it = m_locked_coins.find(output);
     if (locked_coin_it != m_locked_coins.end()) {
         bool persisted = locked_coin_it->second;
-        m_locked_coins.erase(locked_coin_it);
         if (persisted) {
             WalletBatch batch(GetDatabase());
-            return batch.EraseLockedUTXO(output);
+            if (!batch.EraseLockedUTXO(output)) return false;
         }
+        m_locked_coins.erase(locked_coin_it);
     }
     return true;
 }
@@ -3392,10 +3397,14 @@ bool CWallet::UnlockAllCoins()
     AssertLockHeld(cs_wallet);
     bool success = true;
     WalletBatch batch(GetDatabase());
-    for (const auto& [coin, persistent] : m_locked_coins) {
-        if (persistent) success = success && batch.EraseLockedUTXO(coin);
+    for (auto it = m_locked_coins.begin(); it != m_locked_coins.end();) {
+        if (it->second && !batch.EraseLockedUTXO(it->first)) {
+            success = false;
+            ++it;
+        } else {
+            it = m_locked_coins.erase(it);
+        }
     }
-    m_locked_coins.clear();
     return success;
 }
 

@@ -16,7 +16,13 @@ import urllib.parse
 from test_framework.messages import (
     BLOCK_HEADER_SIZE,
     COIN,
+    COutPoint,
+    CTxOut,
     deser_block_spent_outputs,
+    deser_compact_size,
+    deser_string,
+    ser_compact_size,
+    ser_vector,
 )
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -93,6 +99,32 @@ class RESTTest (BitcoinTestFramework):
 
         return None
 
+    def check_getutxos_body(self, outpoints, check_mempool):
+        uri = "/getutxos" + ("/checkmempool" if check_mempool else "")
+        uri += ''.join(f"/{txid}-{n}" for txid, n in outpoints)
+        expected = self.test_rest_request(uri)
+        body = bytes([check_mempool]) + ser_vector([COutPoint(int(txid, 16), n) for txid, n in outpoints])
+        expected_bitmap = sum(1 << i for i, hit in enumerate(expected['bitmap']) if hit == '1')
+
+        for req_type in (ReqType.BIN, ReqType.HEX):
+            response = self.test_rest_request("/getutxos", http_method='POST', req_type=req_type,
+                                             body=body if req_type == ReqType.BIN else body.hex(), ret_type=RetType.BYTES)
+            if req_type == ReqType.HEX:
+                response = bytes.fromhex(response.decode('ascii'))
+            stream = BytesIO(response)
+            assert_equal(int.from_bytes(stream.read(4), 'little'), expected['chainHeight'])
+            assert_equal(stream.read(32)[::-1].hex(), expected['chaintipHash'])
+            assert_equal(deser_string(stream), expected_bitmap.to_bytes((len(outpoints) + 7) // 8, 'little'))
+            assert_equal(deser_compact_size(stream), len(expected['utxos']))
+            for coin in expected['utxos']:
+                assert_equal(int.from_bytes(stream.read(4), 'little'), 0)  # Dummy transaction version.
+                assert_equal(int.from_bytes(stream.read(4), 'little'), coin['height'])
+                txout = CTxOut()
+                txout.deserialize(stream)
+                assert_equal(txout.nValue, int(coin['value'] * COIN))
+                assert_equal(txout.scriptPubKey.hex(), coin['scriptPubKey']['hex'])
+            assert_equal(stream.read(), b'')
+
     def run_test(self):
         self.url = urllib.parse.urlparse(self.nodes[0].url)
         self.wallet = MiniWallet(self.nodes[0])
@@ -155,19 +187,33 @@ class RESTTest (BitcoinTestFramework):
         assert_equal(len(json_obj['utxos']), 1)
         assert_equal(json_obj['bitmap'], "10")
 
-        self.log.info("Query the TXOs using the /getutxos URI with a binary response")
+        self.log.info("Query the TXOs using binary and hex POST bodies")
+        for check_mempool in (False, True):
+            for outpoints in ([spending], [spending, spent], [spending, spent] * 7 + [spending]):
+                self.check_getutxos_body(outpoints, check_mempool)
 
-        bin_request = b'\x01\x02'
-        for txid, n in [spending, spent]:
-            bin_request += bytes.fromhex(txid)
-            bin_request += n.to_bytes(4, 'little')
-
-        bin_response = self.test_rest_request("/getutxos", http_method='POST', req_type=ReqType.BIN, body=bin_request, ret_type=RetType.BYTES)
-        chain_height = int.from_bytes(bin_response[0:4], 'little')
-        response_hash = bin_response[4:36][::-1].hex()
-
-        assert_equal(bb_hash, response_hash)  # check if getutxo's chaintip during calculation was fine
-        assert_equal(chain_height, 201)  # chain height must be 201 (pre-mined chain [200] + generated block [1])
+        self.log.info("Reject malformed and oversized getutxos POST bodies")
+        outpoint = COutPoint(int(spending[0], 16), spending[1]).serialize()
+        for req_type in (ReqType.BIN, ReqType.HEX):
+            for check_mempool in (False, True):
+                flag = bytes([check_mempool])
+                valid_body = flag + b'\x01' + outpoint
+                invalid_bodies = [
+                    (flag, "Parse error"),
+                    (flag + b'\xfd', "Parse error"),
+                    (flag + b'\xfd\x01\x00' + outpoint, "Parse error"),
+                    (valid_body[:-1], "Parse error"),
+                    (valid_body + b'\x00', "Parse error"),
+                    (flag + ser_compact_size(16) + outpoint * 16, "Error: max outpoints exceeded (max: 15, tried: 16)"),
+                ]
+                # Count-only requests must hit the limit before attempting to decode an outpoint.
+                for count in (16, 0x02000000):
+                    invalid_bodies.append((flag + ser_compact_size(count), f"Error: max outpoints exceeded (max: 15, tried: {count})"))
+                for body, error in invalid_bodies:
+                    response = self.test_rest_request("/getutxos", http_method='POST', req_type=req_type,
+                                                     body=body if req_type == ReqType.BIN else body.hex(),
+                                                     status=400, ret_type=RetType.BYTES)
+                    assert_equal(response.decode('ascii').rstrip(), error)
 
         self.log.info("Test the /getutxos URI with and without /checkmempool")
         # Create a transaction, check that it's found with /checkmempool, but
@@ -194,6 +240,9 @@ class RESTTest (BitcoinTestFramework):
 
         json_obj = self.test_rest_request(f"/getutxos/checkmempool/{spent[0]}-{spent[1]}")
         assert_equal(len(json_obj['utxos']), 0)
+
+        for check_mempool in (False, True):
+            self.check_getutxos_body([spending, spent], check_mempool)
 
         self.generate(self.nodes[0], 1)
 

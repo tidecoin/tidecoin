@@ -219,6 +219,26 @@ class WalletPQHDSeedLifecycleTest(BitcoinTestFramework):
             assert imported_locked["inserted"]
         imported_locked_seed = imported_locked["seed_id"]
 
+        self.log.info("Encrypted wallet seed removal requires unlock")
+        assert_raises_rpc_error(
+            -13,
+            "Wallet must be unlocked to remove a PQHD seed",
+            locked_wallet.removepqhdseed,
+            imported_locked_seed,
+        )
+        assert imported_locked_seed in {entry["seed_id"] for entry in locked_wallet.listpqhdseeds()}
+        # A refusal unrelated to the lock keeps its wallet-error code.
+        assert_raises_rpc_error(
+            -4,
+            "Cannot remove active default PQHD seed",
+            locked_wallet.removepqhdseed,
+            locked_default_receive_seed,
+        )
+        with WalletUnlock(locked_wallet, "pass"):
+            removable_seed = locked_wallet.importpqhdseed("44" * 32)["seed_id"]
+            assert locked_wallet.removepqhdseed(removable_seed)["removed"]
+        assert removable_seed not in {entry["seed_id"] for entry in locked_wallet.listpqhdseeds()}
+
         # An unrelated failure must keep its wallet-error code even when locked.
         assert_raises_rpc_error(-4, "Receive seed id not found in wallet", locked_wallet.setpqhdseed, "00" * 32)
 

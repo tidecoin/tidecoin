@@ -220,6 +220,8 @@ leaves the previous policy and active bindings in place.
 ### `removepqhdseed`
 
 Remove a seed that is not default and not referenced by wallet descriptors.
+An encrypted wallet must be unlocked. The removed seed cannot be recovered
+from this wallet afterwards.
 
 ```bash
 tidecoin-cli -rpcwallet="<wallet>" removepqhdseed "<seed_id>"

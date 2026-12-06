@@ -595,7 +595,7 @@ public:
     //! Generate and persist a seed; existing policy defaults and descriptors are unchanged.
     PQHDResult<uint256> CreatePQHDSeed() EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     PQHDResult<void> SetPQHDSeedDefaults(const uint256& receive_seed_id, const uint256& change_seed_id) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
-    util::Result<void> RemovePQHDSeed(const uint256& seed_id) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    PQHDResult<void> RemovePQHDSeed(const uint256& seed_id) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     int GetTargetHeightForOutputs() const override;
 
     /** Interface to assert chain access */
