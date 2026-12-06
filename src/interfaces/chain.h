@@ -260,7 +260,8 @@ public:
     virtual void getPackageLimits(unsigned int& limit_ancestor_count, unsigned int& limit_descendant_count) = 0;
 
     //! Check if transaction will pass the mempool's chain limits.
-    virtual util::Result<void> checkChainLimits(const CTransactionRef& tx) = 0;
+    //! For unsigned transactions, provide the estimated signed weight (in weight units).
+    virtual util::Result<void> checkChainLimits(const CTransactionRef& tx, std::optional<int64_t> tx_weight = std::nullopt) = 0;
 
     //! Estimate smart fee.
     virtual CFeeRate estimateSmartFee(int num_blocks, bool conservative, FeeCalculation* calc = nullptr) = 0;

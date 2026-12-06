@@ -712,11 +712,12 @@ public:
         limit_ancestor_count = limits.ancestor_count;
         limit_descendant_count = limits.descendant_count;
     }
-    util::Result<void> checkChainLimits(const CTransactionRef& tx) override
+    util::Result<void> checkChainLimits(const CTransactionRef& tx, std::optional<int64_t> tx_weight) override
     {
         if (!m_node.mempool) return {};
-        if (!m_node.mempool->CheckPolicyLimits(tx)) {
-            return util::Error{Untranslated("too many unconfirmed transactions in cluster")};
+        if (!m_node.mempool->CheckPolicyLimits(tx, tx_weight)) {
+            const auto& limits{m_node.mempool->m_opts.limits};
+            return util::Error{Untranslated(strprintf("unconfirmed transactions in cluster exceed mempool limits (%u transactions, %d vbytes)", limits.cluster_count, limits.cluster_size_vbytes))};
         }
         return {};
     }

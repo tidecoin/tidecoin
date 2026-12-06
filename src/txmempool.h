@@ -588,7 +588,8 @@ public:
         if (exists(txid)) m_unbroadcast_txids.insert(txid);
     };
 
-    bool CheckPolicyLimits(const CTransactionRef& tx);
+    /** Check cluster limits using at least tx_weight WU when estimating an unsigned transaction. */
+    bool CheckPolicyLimits(const CTransactionRef& tx, std::optional<int64_t> tx_weight = std::nullopt);
 
     /** Removes a transaction from the unbroadcast set */
     void RemoveUnbroadcastTx(const Txid& txid, bool unchecked = false);
@@ -726,6 +727,9 @@ public:
         void Apply() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     private:
+        // A weight estimate is only used by the aborted wallet preflight. Admission uses StageAddition.
+        TxHandle StageAdditionWithWeight(const CTransactionRef& tx, CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp, int64_t tx_weight);
+
         void ProcessDependencies();
 
         CTxMemPool* m_pool;

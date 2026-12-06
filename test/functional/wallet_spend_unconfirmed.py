@@ -520,7 +520,7 @@ class UnconfirmedInputTest(BitcoinTestFramework):
                         if explicit_inputs:
                             options["inputs"] = change[:2]
                         assert_raises_rpc_error(
-                            -4, "too many unconfirmed transactions in cluster",
+                            -4, "unconfirmed transactions in cluster exceed mempool limits (64 transactions, 242000 vbytes)",
                             wallet.sendall, [destination], options=options,
                         )
                         assert_equal(wallet.getbalances(), balances)

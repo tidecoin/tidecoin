@@ -645,6 +645,44 @@ BOOST_AUTO_TEST_CASE(ClusterWalletReplacementPreflight)
     BOOST_CHECK_EQUAL(pool.GetCluster(original_id).size(), 64U);
 }
 
+BOOST_AUTO_TEST_CASE(ClusterWalletEstimatedWeight)
+{
+    auto& pool = *Assert(m_node.mempool);
+    LOCK2(cs_main, pool.cs);
+    TestMemPoolEntryHelper entry;
+    CMutableTransaction parent;
+    parent.vin.resize(1);
+    parent.vin[0].prevout.n = 1;
+    parent.vout.emplace_back(COIN, CScript() << OP_TRUE);
+    // Existing entries must retain their sigop-adjusted weight: 800000 WU here.
+    AddToMempool(pool, entry.Fee(1000).SigOpsCost(40000).FromTx(parent));
+    BOOST_REQUIRE_EQUAL(pool.size(), 1U);
+    const auto cluster_weight{pool.m_opts.limits.cluster_size_vbytes * WITNESS_SCALE_FACTOR};
+    const auto remaining_weight{cluster_weight - 800000};
+    CMutableTransaction child;
+    child.vin.emplace_back(COutPoint(parent.GetHash(), 0), CScript{});
+    child.vout.emplace_back(COIN, CScript() << OP_TRUE);
+    const auto child_ref{MakeTransactionRef(child)};
+    BOOST_CHECK(pool.CheckPolicyLimits(child_ref));
+    BOOST_CHECK(pool.CheckPolicyLimits(child_ref, remaining_weight));
+    BOOST_CHECK(!pool.CheckPolicyLimits(child_ref, remaining_weight + 1));
+
+    // An estimate cannot reduce the weight of bytes already present.
+    child.vin[0].scriptWitness.stack = {std::vector<unsigned char>(remaining_weight, 0)};
+    BOOST_CHECK(!pool.CheckPolicyLimits(MakeTransactionRef(child), 1));
+
+    // Replacing the parent removes its weight before testing the new estimate.
+    CMutableTransaction replacement{parent};
+    --replacement.vout[0].nValue;
+    BOOST_CHECK(pool.CheckPolicyLimits(MakeTransactionRef(replacement), cluster_weight));
+    BOOST_CHECK(!pool.CheckPolicyLimits(MakeTransactionRef(replacement), cluster_weight + 1));
+    BOOST_CHECK_EQUAL(pool.size(), 1U);
+    BOOST_CHECK(pool.exists(parent.GetHash()));
+    BOOST_CHECK_EQUAL(pool.GetCluster(parent.GetHash()).size(), 1U);
+    // Aborted estimates must not alter subsequent checks or persist in the graph.
+    BOOST_CHECK(pool.CheckPolicyLimits(child_ref, remaining_weight));
+}
+
 BOOST_AUTO_TEST_CASE(ClusterExactWeightBoundary)
 {
     auto& pool = *Assert(m_node.mempool);

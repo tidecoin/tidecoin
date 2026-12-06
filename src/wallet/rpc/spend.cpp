@@ -1708,7 +1708,7 @@ RPCHelpMan sendall()
             }
 
             if (gArgs.GetBoolArg("-walletrejectlongchains", DEFAULT_WALLET_REJECT_LONG_CHAINS)) {
-                const auto result = pwallet->chain().checkChainLimits(MakeTransactionRef(rawTx));
+                const auto result = pwallet->chain().checkChainLimits(MakeTransactionRef(rawTx), tx_size.weight);
                 if (!result) {
                     throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(result).original);
                 }

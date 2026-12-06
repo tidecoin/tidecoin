@@ -1625,7 +1625,7 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
 
     if (gArgs.GetBoolArg("-walletrejectlongchains", DEFAULT_WALLET_REJECT_LONG_CHAINS)) {
         // Lastly, ensure this tx will pass the mempool's chain limits
-        auto result = wallet.chain().checkChainLimits(tx);
+        auto result = wallet.chain().checkChainLimits(tx, sign ? std::nullopt : std::make_optional(tx_sizes.weight));
         if (!result) {
             return util::Error{util::ErrorString(result)};
         }

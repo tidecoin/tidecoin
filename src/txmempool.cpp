@@ -816,7 +816,7 @@ void CTxMemPool::RemoveStaged(setEntries &stage, MemPoolRemovalReason reason) {
     }
 }
 
-bool CTxMemPool::CheckPolicyLimits(const CTransactionRef& tx)
+bool CTxMemPool::CheckPolicyLimits(const CTransactionRef& tx, std::optional<int64_t> tx_weight)
 {
     LOCK(cs);
     // Check the resulting topology, including removals for a replacement.
@@ -830,7 +830,8 @@ bool CTxMemPool::CheckPolicyLimits(const CTransactionRef& tx)
         }
     }
     for (auto it : conflicts) changeset->StageRemoval(it);
-    (void) changeset->StageAddition(tx, /*fee=*/0, /*time=*/0, /*entry_height=*/0, /*entry_sequence=*/0, /*spends_coinbase=*/false, /*sigops_cost=*/0, LockPoints{});
+    const int64_t weight{std::max<int64_t>(GetTransactionWeight(*tx), tx_weight.value_or(0))};
+    (void) changeset->StageAdditionWithWeight(tx, /*fee=*/0, /*time=*/0, /*entry_height=*/0, /*entry_sequence=*/0, /*spends_coinbase=*/false, /*sigops_cost=*/0, LockPoints{}, weight);
     return changeset->CheckMemPoolPolicyLimits();
 }
 
@@ -1030,6 +1031,11 @@ util::Result<std::pair<std::vector<FeeFrac>, std::vector<FeeFrac>>> CTxMemPool::
 
 CTxMemPool::ChangeSet::TxHandle CTxMemPool::ChangeSet::StageAddition(const CTransactionRef& tx, const CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp)
 {
+    return StageAdditionWithWeight(tx, fee, time, entry_height, entry_sequence, spends_coinbase, sigops_cost, lp, GetTransactionWeight(*tx));
+}
+
+CTxMemPool::ChangeSet::TxHandle CTxMemPool::ChangeSet::StageAdditionWithWeight(const CTransactionRef& tx, const CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp, int64_t tx_weight)
+{
     LOCK(m_pool->cs);
     Assume(m_to_add.find(tx->GetHash()) == m_to_add.end());
     Assume(!m_dependencies_processed);
@@ -1040,7 +1046,7 @@ CTxMemPool::ChangeSet::TxHandle CTxMemPool::ChangeSet::StageAddition(const CTran
     CAmount delta{0};
     m_pool->ApplyDelta(tx->GetHash(), delta);
 
-    FeePerWeight feerate(fee, GetSigOpsAdjustedWeight(GetTransactionWeight(*tx), sigops_cost, ::nBytesPerSigOp));
+    FeePerWeight feerate(fee, GetSigOpsAdjustedWeight(tx_weight, sigops_cost, ::nBytesPerSigOp));
     auto newit = m_to_add.emplace(tx, fee, time, entry_height, entry_sequence, spends_coinbase, sigops_cost, lp).first;
     m_pool->m_txgraph->AddTransaction(const_cast<CTxMemPoolEntry&>(*newit), feerate);
     if (delta) {

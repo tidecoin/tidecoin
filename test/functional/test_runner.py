@@ -137,6 +137,7 @@ BASE_SCRIPTS = [
     'wallet_fee_accounting.py',
     'wallet_bumpfee.py',
     'wallet_bumpfee_large_cluster.py',
+    'wallet_cluster_size.py',
     'wallet_v3_txs.py',
     'wallet_backup.py',
     'feature_segwit.py --v2transport',
