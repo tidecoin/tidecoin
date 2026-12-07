@@ -1,8 +1,8 @@
-Tidecoin v1.0.0rc4 Release Notes
-===============================
+Tidecoin v1.0.0 Release Notes
+===========================
 
-This is the fourth release candidate for Tidecoin 1.0.0; version 1.0.0 final has
-not been released.
+These notes describe the final Tidecoin 1.0.0 release. Publication is pending;
+see the [changelog](../CHANGELOG.md) for release status.
 
 Published builds:
 
@@ -20,12 +20,94 @@ Please report bugs using the issue tracker at GitHub:
 
   <https://github.com/tidecoin/tidecoin/issues>
 
-Changes since v1.0.0rc3
+Changes since v1.0.0rc4
 ======================
 
-This candidate fixes wallet funding and fee estimation for large transactions
-and restores build compatibility with CMake 4.5. The changes below are new in
-rc4; the remaining sections describe the broader Tidecoin 1.0 release.
+Wallet persistence and key handling
+----------------------------------
+
+- `importprunedfunds` reports database write failures with RPC error `-4`.
+  Retrying after the storage problem is resolved writes the transaction even
+  when the failed attempt left it in wallet memory; a wallet reload is no
+  longer needed before retrying.
+- Persistent coin locks change in memory only after their database update
+  succeeds. Promoting a temporary lock to a persistent lock now records that
+  state in memory, so unlocking it removes the saved lock without a reload.
+  The GUI coin-control dialog also reports lock and unlock failures. These
+  changes apply per coin; a multi-coin request is not made atomic.
+- Removing an otherwise removable PQHD seed from a locked encrypted wallet now
+  requires unlocking and returns RPC error `-13`. Existing refusals for missing,
+  last, default or descriptor-referenced seeds retain their wallet-error code.
+- AES expanded keys and initialization vectors now use the secure allocator,
+  which wipes them when freed and locks their memory where the operating system
+  permits. This protects those stored values, not every temporary copy made
+  during encryption or decryption.
+
+Wallet funding and cluster checks
+---------------------------------
+
+Wallet funding reports a clear error when it cannot calculate bump fees because
+the selected or considered unconfirmed coins depend on too many transactions
+across mempool clusters. `sendall` also rejects unavailable combined bump fees
+for explicit inputs instead of treating them as zero. Failures that previously
+returned the internal `map::at` error (`-1`) now use `-4` for
+`walletcreatefundedpsbt` and `sendall`, or `-6` for `sendtoaddress`.
+
+`sendall` now checks mempool cluster limits before locking inputs or saving the
+transaction. Unsigned funding through `send`, `sendall`,
+`walletcreatefundedpsbt` and `fundrawtransaction` includes the wallet's estimated
+signed weight in that check. This accounts for the different PQ signature
+schemes and script types. The check uses the larger of the transaction's actual
+weight and the supplied estimate. Maximum Falcon signature estimates can refuse
+a transaction close to the limit even if its eventual signatures would fit.
+
+The cluster error now names both configured limits; with defaults it reads
+`unconfirmed transactions in cluster exceed mempool limits (64 transactions, 242000 vbytes)`.
+The existing `-walletrejectlongchains=0` opt-out is preserved. These wallet
+checks do not change mempool admission or guarantee that a completed transaction
+will be accepted. In particular, other admission failures can still leave a
+saved wallet transaction awaiting later broadcast.
+
+RPC, REST and transaction inspection
+-----------------------------------
+
+- `sendall` matches recipients by decoded destination, allowing uppercase
+  Bech32 addresses to receive an unspecified share correctly.
+- `listtransactions` handles large `count` and `skip` values without signed
+  overflow. Both accept unsigned 32-bit values; negative or out-of-range values
+  return `-1` (`JSON integer out of range`). Negative values previously returned
+  `-8`.
+- `joinpsbts` preserves global proprietary records. For conflicting values under
+  the same global proprietary key, the first PSBT's value is retained.
+- `decodepsbt` avoids quadratic JSON construction for large unknown-record and
+  hash-preimage maps. Related RPC object construction is also more efficient;
+  response formats are unchanged. Large responses can still require substantial
+  memory.
+- External-signer enumeration skips duplicate fingerprints and continues
+  listing the remaining distinct signers.
+- Binary and hex POST bodies for REST `getutxos` are parsed as raw request
+  bytes. The 15-outpoint limit is checked before decoding the list, and malformed,
+  truncated or trailing data are rejected. URI requests retain their format.
+
+Index recovery and internal correctness
+--------------------------------------
+
+Block filter and coin statistics indexes recover from the tested reorg/unclean
+shutdown cases. The block filter index also detects missing or damaged tip data
+at startup. See [index recovery after unclean shutdowns](#index-recovery-after-unclean-shutdowns)
+for behavior changes and recovery instructions for an already damaged index.
+
+Additional fixes prevent an empty-block witness-merkle calculation from
+accessing an empty vector, keep coin-cache memory accounting balanced on duplicate
+insertion, and handle missing coin control in wallet TRUC filtering.
+
+Changes introduced in v1.0.0rc4
+=============================
+
+The following fixes were introduced in rc4 and are included in 1.0.0. They
+correct wallet funding and fee estimation for large transactions and restore
+build compatibility with CMake 4.5. The remaining sections describe the broader
+Tidecoin 1.0 release.
 
 Wallet funding, weight limits and GUI estimates
 ----------------------------------------------
@@ -78,7 +160,9 @@ Back up your wallets and shut down the old node completely before replacing the
 executables. See [wallet backup and migration](managing-wallets.md) for legacy
 wallet migration instructions.
 
-Upgrading from v1.0.0rc3 requires no new wallet migration or database rebuild.
+Upgrading from v1.0.0rc3 or v1.0.0rc4 to v1.0.0 requires no new wallet migration
+or database rebuild. An already damaged optional index may need the recovery
+steps described below.
 The storage-format rebuild described below applies to older databases that do
 not already have the format version.
 
@@ -95,14 +179,14 @@ Testnet restart
 ---------------
 
 Tidecoin 1.0 requires a coordinated testnet restart from the legacy chain.
-Upgrading an rc3 node on the restarted testnet to rc4 does not require another
-restart. Legacy testnet history is not a supported upgrade path. Stop the old
-testnet node, retain its wallet backups and data separately, and start the candidate with a
-fresh data directory and new test wallets. Connect initially only to the peers
+Upgrading an rc3 or rc4 node on the restarted testnet to v1.0.0 does not require
+another restart. Legacy testnet history is not a supported upgrade path. Stop
+the old testnet node, retain its wallet backups and data separately, and start
+v1.0.0 with a fresh data directory and new test wallets. Connect initially only to the peers
 agreed by the testnet operators. Do not copy old testnet blocks, chainstate,
 indexes or peer records into the new directory.
 
-The candidate keeps testnet's existing genesis block, message-start bytes and
+Version 1.0.0 keeps testnet's existing genesis block, message-start bytes and
 ports; upgrading the executable alone does not distinguish the restarted chain
 from the old one. Operators must coordinate the software, peer set and restart.
 AuxPoW and the associated script rules activate at block 1,000 on the restarted
@@ -759,7 +843,7 @@ cause SIG_HASHTYPE, including unused arguments of an executed multisig opcode.
 Empty signatures, legacy and witness-v0 verification remain unchanged. Activation
 heights are unchanged. These v1 message and hash-type rules were already included
 in rc3 and are part of the coordinated Tidecoin 1.0 testnet restart described
-above. This candidate introduces no further rule change or restart requirement. Legacy
+above. The final release introduces no further rule change or restart requirement. Legacy
 testnet history is not a supported migration path.
 
 Mempool admission and relay also require the six defined hash-type bytes for

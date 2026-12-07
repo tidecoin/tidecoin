@@ -4,10 +4,40 @@ Tidecoin is independently maintained software derived from Bitcoin Core.
 This changelog documents notable changes to Tidecoin, including post-quantum
 integration, Tidecoin-specific development, and selected upstream updates.
 
+## v1.0.0 (2026-12-07)
+
+Final Tidecoin 1.0.0 release. Includes the earlier release
+candidate changes and the following fixes since rc4. See the
+[release notes](doc/release-notes.md) for upgrade instructions and behavior changes.
+
+- Report failed pruned-transaction imports and persist successful retries
+- Preserve coin-lock state on database failures, correctly promote temporary
+  locks to persistent locks, and report GUI lock/unlock failures
+- Require unlocking an encrypted wallet before removing an otherwise removable
+  PQHD seed
+- Store AES expanded keys and initialization vectors in cleansed secure memory
+  and prevent unsafe copying of their owning objects
+- Report unavailable bump fees clearly and check `sendall` cluster limits before
+  saving; include estimated signed weight in unsigned wallet funding checks
+- Accept uppercase Bech32 destinations in `sendall` and handle large
+  `listtransactions` pagination values safely
+- Preserve global proprietary records in `joinpsbts`, speed up large `decodepsbt`
+  results, and continue signer enumeration after duplicate fingerprints
+- Correct binary/hex REST `getutxos` request parsing and validate its count and
+  complete body
+- Recover optional indexes after reorgs and unclean shutdowns, preserve filter
+  write positions, and detect missing or damaged tip filters at startup
+- Correct duplicate coin-cache memory accounting, empty-block witness-merkle
+  handling, and wallet filtering without an explicit coin-control object
+
+Mainnet AuxPoW remains disabled and testnet activation remains at height 1,000.
+Upgrading from rc3 or rc4 requires no new wallet migration or database rebuild;
+already damaged optional indexes may require rebuilding.
+
 ## v1.0.0rc4 (2026-11-23)
 
 Fourth release candidate for Tidecoin 1.0.0. See the
-[release notes](doc/release-notes.md#changes-since-v100rc3) for details.
+[rc4 release notes](https://github.com/tidecoin/tidecoin/blob/v1.0.0rc4/doc/release-notes.md#changes-since-v100rc3) for details.
 
 - Correct wallet funding and fee bumping at input/output count encoding
   boundaries, including 253 inputs and 252 recipients plus change
