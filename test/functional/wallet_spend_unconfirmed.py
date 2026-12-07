@@ -536,10 +536,10 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         assert_raises_rpc_error(-4, error, wallet.sendall, [destination])
         # Preset coins
         assert_raises_rpc_error(-4, error, wallet.walletcreatefundedpsbt, change, [{destination: 0.01}], 0, {"add_inputs": False})
-        assert_raises_rpc_error(-4, error, wallet.sendall, [destination], None, None, None, {"inputs": change, "add_to_wallet": False})
+        assert_raises_rpc_error(-4, error, wallet.sendall, [destination], options={"inputs": change, "add_to_wallet": False})
         # One preset coin depends on a single cluster, which is small enough.
         wallet.walletcreatefundedpsbt(change[:1], [{destination: 0.01}], 0, {"add_inputs": False})
-        assert wallet.sendall([destination], None, None, None, {"inputs": change[:1], "add_to_wallet": False})["complete"]
+        assert wallet.sendall([destination], options={"inputs": change[:1], "add_to_wallet": False})["complete"]
         # Calls that do not fund a transaction are unaffected.
         assert_equal(len(wallet.listunspent(0)), payments)
         assert_equal(wallet.getbalances()["mine"]["trusted"], sum(coin["amount"] for coin in wallet.listunspent(0)))
