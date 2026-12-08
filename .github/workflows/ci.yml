@@ -541,6 +541,17 @@ jobs:
         id: restore-cache
         uses: ./.github/actions/restore-caches
 
+      # Hosted ARM64 runners no longer guarantee native ARM32 execution.
+      - name: Set up ARM32 emulation
+        if: ${{ env.CONTAINER_NAME == 'ci_arm_linux' }}
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm
+
+      - name: Verify ARM32 execution
+        if: ${{ env.CONTAINER_NAME == 'ci_arm_linux' }}
+        run: docker run --rm --platform linux/arm/v7 busybox:1.37.0 true
+
       - name: Configure Docker
         uses: ./.github/actions/configure-docker
 
