@@ -1,8 +1,8 @@
 Tidecoin v1.0.0 Release Notes
 ===========================
 
-These notes describe the final Tidecoin 1.0.0 release. Publication is pending;
-see the [changelog](../CHANGELOG.md) for release status.
+These notes describe the final Tidecoin 1.0.0 release. See the
+[changelog](../CHANGELOG.md) for the release history.
 
 Published builds:
 

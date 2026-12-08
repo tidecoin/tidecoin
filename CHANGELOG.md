@@ -4,7 +4,7 @@ Tidecoin is independently maintained software derived from Bitcoin Core.
 This changelog documents notable changes to Tidecoin, including post-quantum
 integration, Tidecoin-specific development, and selected upstream updates.
 
-## v1.0.0 (2026-12-07)
+## v1.0.0 (2026-12-08)
 
 Final Tidecoin 1.0.0 release. Includes the earlier release
 candidate changes and the following fixes since rc4. See the
