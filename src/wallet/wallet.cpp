@@ -635,15 +635,13 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
     if (wallet && restore_info.encrypted_with_private_keys) {
         if (restore_info.height) {
             warnings.push_back(strprintf(_(
-                "This wallet is encrypted. Payments to addresses given out after this backup was made may be missing "
-                "until the wallet is unlocked and the blockchain is scanned again: run \"walletpassphrase\", then \"rescanblockchain %d\". "
-                "If the backup was made from a wallet that was itself restored and not yet scanned this way, "
-                "start from the height of the earlier backup, or lower."), *restore_info.height));
+                "This wallet is encrypted: payments to addresses given out after the backup may be missing. "
+                "To find them, run \"walletpassphrase\", then \"rescanblockchain %d\". "
+                "If the backup came from a restored wallet that was not scanned this way, use the earlier backup's height."), *restore_info.height));
         } else {
             warnings.push_back(_(
-                "This wallet is encrypted. Payments to addresses given out after this backup was made may be missing "
-                "until the wallet is unlocked and the blockchain is scanned again: run \"walletpassphrase\", then \"rescanblockchain\"; "
-                "without a height it scans the whole blockchain."));
+                "This wallet is encrypted: payments to addresses given out after the backup may be missing. "
+                "To find them, run \"walletpassphrase\", then \"rescanblockchain\" to scan the whole blockchain."));
         }
         if (restore_info.missing_blocks) {
             warnings.push_back(_("This node has pruned blocks needed for that scan; use a node that still has them."));

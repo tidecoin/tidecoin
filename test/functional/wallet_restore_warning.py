@@ -40,8 +40,8 @@ class WalletRestoreWarningTest(BitcoinTestFramework):
         assert_equal(len(result['warnings']), 1)
         warning = result['warnings'][0]
         assert f'"walletpassphrase", then "rescanblockchain {height}"' in warning
-        assert ('If the backup was made from a wallet that was itself restored and not yet scanned this way, '
-                'start from the height of the earlier backup, or lower.') in warning
+        assert ("If the backup came from a restored wallet that was not scanned this way, "
+                "use the earlier backup's height.") in warning
         node.unloadwallet('restored')
         assert 'warnings' not in node.loadwallet('restored')
 
@@ -74,7 +74,7 @@ class WalletRestoreWarningTest(BitcoinTestFramework):
                 self.restart_node(0, self.extra_args[0] + ['-walletcrosschain=1'])
             result = node.restorewallet(name, edited)
             assert_equal(len(result['warnings']), 1)
-            assert '"rescanblockchain"; without a height it scans the whole blockchain.' in result['warnings'][0]
+            assert '"walletpassphrase", then "rescanblockchain" to scan the whole blockchain.' in result['warnings'][0]
 
 
 if __name__ == '__main__':
