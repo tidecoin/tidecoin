@@ -140,6 +140,7 @@ BASE_SCRIPTS = [
     'wallet_cluster_size.py',
     'wallet_v3_txs.py',
     'wallet_backup.py',
+    'wallet_restore_warning.py',
     'feature_segwit.py --v2transport',
     'feature_segwit.py --v1transport',
     'p2p_tx_download.py',

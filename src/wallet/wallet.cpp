@@ -348,7 +348,7 @@ void WaitForDeleteWallet(std::shared_ptr<CWallet>&& wallet)
 }
 
 namespace {
-std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings, RestoreScanInfo* restore_info = nullptr)
 {
     try {
         std::unique_ptr<WalletDatabase> database = MakeWalletDatabase(name, options, status, error);
@@ -358,7 +358,7 @@ std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::s
         }
 
         context.chain->initMessage(_("Loading wallet…"));
-        std::shared_ptr<CWallet> wallet = CWallet::Create(context, name, std::move(database), options.create_flags, error, warnings);
+        std::shared_ptr<CWallet> wallet = CWallet::Create(context, name, std::move(database), options.create_flags, error, warnings, restore_info);
         if (!wallet) {
             error = Untranslated("Wallet loading failed.") + Untranslated(" ") + error;
             status = DatabaseStatus::FAILED_LOAD;
@@ -449,7 +449,7 @@ private:
 };
 } // namespace
 
-std::shared_ptr<CWallet> LoadWallet(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> LoadWallet(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings, RestoreScanInfo* restore_info)
 {
     auto result = WITH_LOCK(g_loading_wallet_mutex, return g_loading_wallet_set.insert(name));
     if (!result.second) {
@@ -457,7 +457,7 @@ std::shared_ptr<CWallet> LoadWallet(WalletContext& context, const std::string& n
         status = DatabaseStatus::FAILED_LOAD;
         return nullptr;
     }
-    auto wallet = LoadWalletInternal(context, name, load_on_start, options, status, error, warnings);
+    auto wallet = LoadWalletInternal(context, name, load_on_start, options, status, error, warnings, restore_info);
     WITH_LOCK(g_loading_wallet_mutex, g_loading_wallet_set.erase(result.first));
     return wallet;
 }
@@ -574,6 +574,7 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
     bool wallet_file_owned = false;
     bool restored = false;
     std::shared_ptr<CWallet> wallet;
+    RestoreScanInfo restore_info;
 
     try {
         if (!fs::exists(backup_file)) {
@@ -609,7 +610,7 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
         if (!restored) throw std::runtime_error("Failed to copy wallet backup");
 
         if (load_after_restore) {
-            wallet = LoadWallet(context, wallet_name, load_on_start, options, status, error, warnings);
+            wallet = LoadWallet(context, wallet_name, load_on_start, options, status, error, warnings, &restore_info);
             restored = wallet != nullptr;
         }
     } catch (const std::exception& e) {
@@ -628,6 +629,24 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
             if (fs::is_empty(wallet_path, ec)) {
                 fs::remove(wallet_path, ec);
             }
+        }
+    }
+
+    if (wallet && restore_info.encrypted_with_private_keys) {
+        if (restore_info.height) {
+            warnings.push_back(strprintf(_(
+                "This wallet is encrypted. Payments to addresses given out after this backup was made may be missing "
+                "until the wallet is unlocked and the blockchain is scanned again: run \"walletpassphrase\", then \"rescanblockchain %d\". "
+                "If the backup was made from a wallet that was itself restored and not yet scanned this way, "
+                "start from the height of the earlier backup, or lower."), *restore_info.height));
+        } else {
+            warnings.push_back(_(
+                "This wallet is encrypted. Payments to addresses given out after this backup was made may be missing "
+                "until the wallet is unlocked and the blockchain is scanned again: run \"walletpassphrase\", then \"rescanblockchain\"; "
+                "without a height it scans the whole blockchain."));
+        }
+        if (restore_info.missing_blocks) {
+            warnings.push_back(_("This node has pruned blocks needed for that scan; use a node that still has them."));
         }
     }
 
@@ -3584,7 +3603,7 @@ std::unique_ptr<WalletDatabase> MakeWalletDatabase(const std::string& name, cons
     return MakeDatabase(*wallet_path, options, status, error_string);
 }
 
-std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::string& name, std::unique_ptr<WalletDatabase> database, uint64_t wallet_creation_flags, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::string& name, std::unique_ptr<WalletDatabase> database, uint64_t wallet_creation_flags, bilingual_str& error, std::vector<bilingual_str>& warnings, RestoreScanInfo* restore_info)
 {
     interfaces::Chain* chain = context.chain;
     ArgsManager& args = *Assert(context.args);
@@ -3873,7 +3892,7 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     }
     if (time_first_key) walletInstance->MaybeUpdateBirthTime(*time_first_key);
 
-    if (chain && !AttachChain(walletInstance, *chain, rescan_required, error, warnings)) {
+    if (chain && !AttachChain(walletInstance, *chain, rescan_required, error, warnings, restore_info)) {
         walletInstance->m_chain_notifications_handler.reset(); // Reset this pointer so that the wallet will actually be unloaded
         return nullptr;
     }
@@ -3889,7 +3908,7 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     return walletInstance;
 }
 
-bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interfaces::Chain& chain, const bool rescan_required, bilingual_str& error, std::vector<bilingual_str>& warnings)
+bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interfaces::Chain& chain, const bool rescan_required, bilingual_str& error, std::vector<bilingual_str>& warnings, RestoreScanInfo* restore_info)
 {
     LOCK(walletInstance->cs_wallet);
     // allow setting the chain if it hasn't been set already but prevent changing it
@@ -3922,17 +3941,35 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
     // just like an ordinary failure return does.
     auto notifications_handler{walletInstance->chain().handleNotifications(walletInstance)};
 
-    // If rescan_required = true, rescan_height remains equal to 0
+    const bool warn_on_restore{restore_info && walletInstance->IsCrypted() &&
+        !walletInstance->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) &&
+        (walletInstance->HasPQHDSeeds() || walletInstance->HaveCryptedKeys())};
+    if (restore_info) restore_info->encrypted_with_private_keys = warn_on_restore;
+
+    // A required full rescan ignores the locator even if we read it for the warning.
     int rescan_height = 0;
     bool have_replay_checkpoint{false};
-    if (!rescan_required)
-    {
+    if (!rescan_required || warn_on_restore) {
         WalletBatch batch(walletInstance->GetDatabase());
         CBlockLocator locator;
         if (batch.ReadBestBlock(locator)) {
-            if (const std::optional<int> fork_height = chain.findLocatorFork(locator)) {
-                rescan_height = *fork_height;
-                have_replay_checkpoint = !locator.IsNull();
+            if (!rescan_required) {
+                if (const std::optional<int> fork_height = chain.findLocatorFork(locator)) {
+                    rescan_height = *fork_height;
+                    have_replay_checkpoint = !locator.IsNull();
+                }
+            }
+            if (warn_on_restore) {
+                // findLocatorFork can fall back to genesis without a match.
+                // Locators list blocks from newest to oldest.
+                for (const uint256& hash : locator.vHave) {
+                    bool active{false};
+                    int height;
+                    if (chain.findBlock(hash, FoundBlock().inActiveChain(active).height(height)) && active) {
+                        restore_info->height = height;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -3940,6 +3977,9 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
     const std::optional<int> tip_height = chain.getHeight();
     if (tip_height) {
         walletInstance->SetLastBlockProcessedInMem(*tip_height, chain.getBlockHash(*tip_height));
+        if (warn_on_restore && chain.havePruned()) {
+            restore_info->missing_blocks = !chain.hasBlocks(walletInstance->GetLastBlockHash(), restore_info->height.value_or(0));
+        }
     } else {
         walletInstance->SetLastBlockProcessedInMem(-1, uint256());
     }
