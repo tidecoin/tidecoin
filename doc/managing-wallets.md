@@ -128,6 +128,14 @@ Make a new backup after adding or selecting a seed, importing keys or
 descriptors, encrypting, changing the passphrase, or migrating a legacy wallet.
 A seed identifier alone is not a seed backup.
 
+An encrypted wallet backup also holds the addresses already prepared in the
+key pool. The pool size (`-keypool`, 1,000 by default) applies separately to
+each address type and to receiving and change. If you back up with a full
+pool at the default size, the restore finds payments to the next 1,000
+addresses of each active descriptor without any extra steps. Make a new
+backup after refilling the pool with `walletpassphrase` or `keypoolrefill`,
+especially after giving out many addresses while the wallet was locked.
+
 Back up regularly to retain recent labels and other wallet metadata, which a
 blockchain rescan cannot reconstruct. For legacy wallets without deterministic
 derivation, back up whenever new keys are generated or imported; an older backup
@@ -141,13 +149,101 @@ To restore a wallet, the `restorewallet` RPC or the `Restore Wallet` GUI menu it
 $ tidecoin-cli restorewallet "restored-wallet" /home/node01/Backups/backup-01.dat
 ```
 
-After that, `getwalletinfo` can be used to check if the wallet has been fully restored.
+Read any warnings returned by `restorewallet`. Use `getwalletinfo` to check whether a scan is running.
 
 ```
 $ tidecoin-cli -rpcwallet="restored-wallet" getwalletinfo
 ```
 
 The restored wallet can also be loaded in the GUI via `File` ->`Open wallet`.
+
+`"scanning": false` means only that no scan is running. Even if the balance
+is correct and the descriptor ranges have stayed the same, payments may be
+missing. For an encrypted wallet, follow [section 1.7](#17-recovering-payments-after-restoring-an-encrypted-wallet).
+
+### 1.7 Recovering Payments After Restoring an Encrypted Wallet
+
+The wallet derives keys from its PQHD seed using hardened derivation. While
+locked, it cannot derive more keys and can give out addresses only until its
+key pool runs out. The scan during restoration runs while the wallet is
+locked. It misses payments to new addresses beyond the backup's pool.
+The `walletpassphrase` RPC refills the pools in use. Unlocking alone does
+not search earlier blocks. Run `rescanblockchain` to search them again.
+
+**Where to scan from.** Write down the height in the warning from
+`restorewallet` or the GUI's `Restore Wallet`. Loading the wallet later does
+not repeat the warning. Use that height in place of `3100000` below, with two
+exceptions.
+
+- If the backup was made from a wallet that was itself restored and had not yet been scanned as described here, that height is too late. Start at the earlier backup's height or lower.
+- If the warning gives no height, run `rescanblockchain` without a height to scan the whole blockchain.
+
+If a pruned node no longer has the blocks needed for the scan, use a node that still has them.
+
+**The ordinary case.** If fewer addresses were given out since the backup
+than a full pool holds, counted separately for each active descriptor, unlock
+the restored wallet, scan once and lock it again.
+
+```
+$ tidecoin-cli -rpcwallet="restored-wallet" -stdinwalletpassphrase walletpassphrase 3600
+$ tidecoin-cli -rpcwallet="restored-wallet" rescanblockchain 3100000
+$ tidecoin-cli -rpcwallet="restored-wallet" walletlock
+```
+
+With `-stdinwalletpassphrase`, enter the passphrase at the prompt. In the GUI,
+open `Window` -> `Console` and choose the restored wallet in the wallet selector.
+Enter `walletpassphrase "your passphrase" 3600`, then `rescanblockchain 3100000`
+with your height, then `walletlock`. The unlock dialog shown when sending
+does not refill the key pool.
+
+**As many addresses as the pool holds, more, or an unknown number.** Unlock
+as above and run `keypoolrefill N` before scanning. Choose `N` larger than
+the number of addresses given out since the backup on any one descriptor.
+If you do not know the number, allow for more than your highest estimate.
+The example uses `5000`. Preparing thousands of addresses takes minutes.
+`tidecoin-cli` stops waiting after 15 minutes unless it is started with
+`-rpcclienttimeout=0`. Save the output of `listdescriptors` before and after
+the scan.
+
+```
+$ tidecoin-cli -rpcwallet="restored-wallet" -stdinwalletpassphrase walletpassphrase 3600
+$ tidecoin-cli -rpcwallet="restored-wallet" keypoolrefill 5000
+$ tidecoin-cli -rpcwallet="restored-wallet" listdescriptors
+$ tidecoin-cli -rpcwallet="restored-wallet" rescanblockchain 3100000
+$ tidecoin-cli -rpcwallet="restored-wallet" listdescriptors
+```
+
+One scan finds all payments in the scanned blocks to addresses already in
+the pool when it starts. A payment near the end of a `range` can make the
+wallet prepare more addresses during the scan. It searches those addresses
+only from that block on. If the end of any `range` grew, scan again from the
+same height and run `listdescriptors` again. Repeat until no range grows.
+
+After either procedure, compare each `next_index` in `listdescriptors` with
+your records, if you have them. The scan advances it past the highest index
+at which it found a payment. It cannot account for later addresses given out
+but never paid. If you assign addresses to customers, reconcile your records
+before issuing addresses again. Set aside any addresses you already assigned.
+
+**Other descriptors.** `keypoolrefill` covers only the descriptors used for
+new addresses (`"active": true` in `listdescriptors`). To extend another
+ranged descriptor in the wallet, import it again while unlocked. Use its own
+`desc` and `next_index` from `listdescriptors` and widen its `range` to include
+the addresses you need. For example, for a range starting at 0 and a
+`next_index` of 25, replace `<desc>` in this request with the full descriptor.
+
+```
+$ tidecoin-cli -rpcwallet="restored-wallet" importdescriptors '[{"desc":"<desc>","range":[0,4999],"next_index":25,"active":false,"timestamp":0}]'
+```
+
+**Afterwards.** Lock the wallet with `walletlock` if it is still unlocked.
+Make a new backup as in section 1.4 and keep the earlier backup with its height.
+
+**What these steps cannot do**
+
+- No number of scans will find a payment beyond the range searched.
+- The blockchain cannot identify addresses given out but never paid. The restored wallet can give them out again.
+- Neither `"scanning": false`, a correct balance nor an unchanged range proves that every payment was found.
 
 ## Wallet Passphrase
 
@@ -164,6 +260,18 @@ It's important to note that the passphrase primarily secures the private keys an
 
 - **Risk of Fund Loss if Forgotten or Lost:**
 If the wallet passphrase is too complex and is subsequently forgotten or lost, there is a risk of losing access to the funds permanently. A forgotten passphrase will result in the inability to unlock the wallet and access the funds.
+
+## Payments With Many Inputs
+
+Signatures are large, so one transaction holds a limited number of inputs.
+With the default Falcon-512 scheme and one output, a standard transaction
+(800,000 weight units) holds about 460 inputs from `bech32` addresses, about
+435 from `p2sh-segwit` addresses or about 120 from `legacy` addresses.
+
+Beyond that limit, `sendall` reports "Transaction too large." A payment
+reports "The inputs size exceeds the maximum weight. Please try sending a smaller amount or manually consolidating your wallet's UTXOs".
+Send the amount in several payments or use `sendall` in parts, naming the
+inputs for each part with its `inputs` option.
 
 ## Migrating Legacy Wallets to Descriptor Wallets
 

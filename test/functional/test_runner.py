@@ -88,6 +88,7 @@ EXTENDED_SCRIPTS = [
     'feature_dbcrash.py',
     'feature_index_prune.py',
     'feature_pq_script_assets.py',
+    'wallet_restore_recovery.py --default-keypool',
 ]
 
 BASE_SCRIPTS = [
@@ -141,6 +142,8 @@ BASE_SCRIPTS = [
     'wallet_v3_txs.py',
     'wallet_backup.py',
     'wallet_restore_warning.py',
+    'wallet_restore_recovery.py',
+    'wallet_restore_recovery.py --use-filter',
     'feature_segwit.py --v2transport',
     'feature_segwit.py --v1transport',
     'p2p_tx_download.py',
