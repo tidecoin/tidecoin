@@ -2,11 +2,13 @@
 
 ## Supported Versions
 
-The `master` branch is maintained. Version 1.0.0 is supported.
+The `master` branch is maintained. Version support applies to
+[published releases](https://github.com/tidecoin/tidecoin/releases).
 
 | Version | Supported |
 |---------|-----------|
 | `master` | Yes, development branch |
+| v1.0.1 | Yes |
 | v1.0.0 | Yes |
 | v1.0.0rc4 | Release candidate (testing only) |
 
