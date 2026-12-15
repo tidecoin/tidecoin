@@ -85,6 +85,10 @@ private:
 
     friend class WalletControllerActivity;
     friend class MigrateWalletActivity;
+    friend class OpenWalletActivity;
+
+    //! Caller must hold m_mutex.
+    WalletModel* findWallet(const std::string& name) const;
 
     //! Starts the wallet closure procedure
     void removeWallet(WalletModel* wallet_model);

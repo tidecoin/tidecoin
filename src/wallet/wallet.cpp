@@ -533,7 +533,7 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
                     throw std::runtime_error("Could not unlock the newly encrypted wallet");
                 }
                 LOCK(wallet->cs_wallet);
-                wallet->SetupDescriptorScriptPubKeyMans();
+                wallet->SetupDescriptorScriptPubKeyMansForCreation();
             } catch (const std::exception& e) {
                 close_failed_wallet();
                 error = Untranslated(strprintf("Wallet '%s' was created and encrypted, but initialization failed. "
@@ -3695,39 +3695,9 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
         // Only descriptor wallets can be created
         assert(walletInstance->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
 
-        struct WalletCreationProgressGuard {
-            CWallet* wallet{nullptr};
-            ~WalletCreationProgressGuard()
-            {
-                if (wallet) wallet->FinishWalletCreationProgress();
-            }
-            void Start(CWallet& wallet_in, uint64_t total_steps)
-            {
-                wallet_in.StartWalletCreationProgress(total_steps);
-                wallet = &wallet_in;
-            }
-            void Finish()
-            {
-                if (!wallet) return;
-                wallet->FinishWalletCreationProgress();
-                wallet = nullptr;
-            }
-        };
-        WalletCreationProgressGuard progress_guard;
-
-        // PQ keypool prefill can take a long time; expose determinate progress in the GUI.
-        if (walletInstance->HaveChain()) {
-            const uint64_t total_steps =
-                2ULL * static_cast<uint64_t>(OUTPUT_TYPES.size()) *
-                static_cast<uint64_t>(std::max<int64_t>(walletInstance->m_keypool_size, 1));
-            progress_guard.Start(*walletInstance, total_steps);
-        }
-
         if ((wallet_creation_flags & WALLET_FLAG_EXTERNAL_SIGNER) || !(wallet_creation_flags & (WALLET_FLAG_DISABLE_PRIVATE_KEYS | WALLET_FLAG_BLANK_WALLET))) {
-            walletInstance->SetupDescriptorScriptPubKeyMans();
+            walletInstance->SetupDescriptorScriptPubKeyMansForCreation();
         }
-
-        progress_guard.Finish();
 
         if (chain) {
             std::optional<int> tip_height = chain->getHeight();
@@ -4959,6 +4929,23 @@ void CWallet::SetupOwnDescriptorScriptPubKeyMans(WalletBatch& batch)
             AddActiveScriptPubKeyManWithDb(batch, (*manager)->GetID(), t, internal);
         }
     }
+}
+
+void CWallet::SetupDescriptorScriptPubKeyMansForCreation()
+{
+    AssertLockHeld(cs_wallet);
+    if (!HaveChain()) return SetupDescriptorScriptPubKeyMans();
+
+    // PQ keypool prefill can take a long time; expose determinate progress in the GUI.
+    struct WalletCreationProgressGuard {
+        CWallet& wallet;
+        ~WalletCreationProgressGuard() { wallet.FinishWalletCreationProgress(); }
+    } progress_guard{*this};
+    const uint64_t total_steps =
+        2ULL * static_cast<uint64_t>(OUTPUT_TYPES.size()) *
+        static_cast<uint64_t>(std::max<int64_t>(m_keypool_size, 1));
+    StartWalletCreationProgress(total_steps);
+    SetupDescriptorScriptPubKeyMans();
 }
 
 void CWallet::SetupDescriptorScriptPubKeyMans()

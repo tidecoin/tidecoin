@@ -31,6 +31,7 @@
 #include <qt/sendcoinsentry.h>
 #include <qt/transactiontablemodel.h>
 #include <qt/transactionview.h>
+#include <qt/walletcontroller.h>
 #include <qt/walletmodel.h>
 #include <script/solver.h>
 #include <test/util/mining.h>
@@ -49,6 +50,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QEventLoop>
 #include <QObject>
 #include <QPushButton>
 #include <QTimer>
@@ -404,6 +406,112 @@ void TestEncryptionSetupFailure(interfaces::Node& node)
     QVERIFY(wallet->Unlock(SecureString{"pass"}));
     QVERIFY(wallet->GetPQHDSeed(old_seed));
     QCOMPARE(WITH_LOCK(wallet->cs_wallet, return wallet->GetPQHDPolicy()->default_seed_id), old_seed);
+}
+
+void TestWalletCreationProgress(interfaces::Node& node, const std::string& name, bool encrypted, bool blank)
+{
+    std::vector<int> progress;
+    std::optional<size_t> count_at_load;
+    auto progress_handler = node.handleShowProgress([&](const std::string& title, int value, bool) {
+        QCOMPARE(title, "[" + name + "] Creating wallet\u2026");
+        progress.push_back(value);
+    });
+    auto load_handler = node.walletLoader().handleLoadWallet([&](std::unique_ptr<interfaces::Wallet> wallet) {
+        QCOMPARE(wallet->getWalletName(), name);
+        count_at_load = progress.size();
+    });
+    std::vector<bilingual_str> warnings;
+    uint64_t flags = WALLET_FLAG_DESCRIPTORS;
+    if (blank) flags |= wallet::WALLET_FLAG_BLANK_WALLET;
+    auto wallet = node.walletLoader().createWallet(name, SecureString{encrypted ? "pass" : ""}, flags, warnings);
+    QVERIFY2(wallet, util::ErrorString(wallet).original.c_str());
+    QVERIFY(count_at_load);
+    QCOMPARE(*count_at_load, progress.size());
+    if (blank) {
+        QVERIFY2(progress.empty(), name.c_str());
+    } else {
+        QVERIFY2(progress.size() >= 3, name.c_str());
+        QCOMPARE(progress.front(), 0);
+        QCOMPARE(progress.back(), 100);
+        for (size_t i = 1; i + 1 < progress.size(); ++i) {
+            QVERIFY(progress[i] > 0 && progress[i] < 100);
+        }
+    }
+}
+
+struct OpenWalletResult {
+    WalletModel* opened{nullptr};
+    QString title, message;
+};
+
+void OpenWallet(WalletController& controller, const std::string& name, OpenWalletResult& result)
+{
+    auto* activity = new OpenWalletActivity(&controller, nullptr);
+    QEventLoop loop;
+    QObject::connect(activity, &OpenWalletActivity::finished, &loop, &QEventLoop::quit);
+    QObject::connect(activity, &OpenWalletActivity::opened, &loop, [&](WalletModel* model) { result.opened = model; });
+    // Keep dismissing modal errors even if a stale action unexpectedly tries to load the wallet.
+    QTimer dismiss;
+    QObject::connect(&dismiss, &QTimer::timeout, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            result.title = box->windowTitle();
+            result.message = box->text();
+            box->accept();
+        }
+    });
+    dismiss.start(10);
+    activity->open(name);
+    QTimer::singleShot(5000, &loop, [&] { loop.exit(1); });
+    QCOMPARE(loop.exec(), 0);
+}
+
+void TestStaleOpenWallet(interfaces::Node& node, WalletController& controller)
+{
+    const std::string name{"stale-open"};
+    std::vector<bilingual_str> warnings;
+    auto wallet = node.walletLoader().createWallet(name, SecureString{"pass"}, WALLET_FLAG_DESCRIPTORS, warnings);
+    QVERIFY2(wallet, util::ErrorString(wallet).original.c_str());
+    auto* model = controller.findChild<WalletModel*>();
+    QVERIFY(model);
+    QCOMPARE(model->wallet().getWalletName(), name);
+
+    OpenWalletResult result;
+    OpenWallet(controller, name, result);
+    QVERIFY2(result.title.isNull(), qPrintable(result.message));
+    QCOMPARE(result.opened, model);
+    QCOMPARE(controller.findChildren<WalletModel*>().size(), 1);
+}
+
+void TestLockedOpenWallet(interfaces::Node& node, ClientModel& client, const PlatformStyle* style)
+{
+    const std::string name{"locked-open"};
+    {
+        std::vector<bilingual_str> warnings;
+        auto wallet = node.walletLoader().createWallet(name, {}, WALLET_FLAG_DESCRIPTORS | wallet::WALLET_FLAG_BLANK_WALLET, warnings);
+        QVERIFY2(wallet, util::ErrorString(wallet).original.c_str());
+        (*wallet)->remove();
+    }
+    WalletController controller(client, style, nullptr);
+    wallet::DatabaseOptions options;
+    options.require_existing = true;
+    wallet::DatabaseStatus status;
+    bilingual_str error;
+    auto database = wallet::MakeWalletDatabase(name, options, status, error);
+    QVERIFY2(database, error.original.c_str());
+    OpenWalletResult locked;
+    OpenWallet(controller, name, locked);
+    QCOMPARE(locked.title, QString{"Open wallet failed"});
+    QVERIFY2(locked.message.contains("SQLiteDatabase: Unable to obtain an exclusive lock"), qPrintable(locked.message));
+    QVERIFY(!locked.opened);
+    QVERIFY(controller.findChildren<WalletModel*>().empty());
+
+    database.reset();
+    OpenWalletResult retry;
+    OpenWallet(controller, name, retry);
+    QVERIFY2(retry.title.isNull(), qPrintable(retry.message));
+    QVERIFY(retry.opened);
+    QCOMPARE(retry.opened->wallet().getWalletName(), name);
+    QCOMPARE(controller.findChild<WalletModel*>(), retry.opened);
 }
 
 void TestPSBTAmountRendering(WalletModel& walletModel, ClientModel* client_model)
@@ -935,6 +1043,17 @@ void TestGUI(interfaces::Node& node)
 #ifdef ENABLE_EXTERNAL_SIGNER
     TestPSBTSigningDataStatus(node);
 #endif
+
+    test.m_node.args->ForceSetArg("-keypool", "1");
+    std::unique_ptr<const PlatformStyle> style(PlatformStyle::instantiate("other"));
+    MiniGUI gui(node, style.get());
+    TestLockedOpenWallet(node, *gui.clientModel, style.get());
+    WalletController controller(*gui.clientModel, style.get(), nullptr);
+    TestStaleOpenWallet(node, controller);
+    TestWalletCreationProgress(node, "encrypted", /*encrypted=*/true, /*blank=*/false);
+    TestWalletCreationProgress(node, "plain", /*encrypted=*/false, /*blank=*/false);
+    TestWalletCreationProgress(node, "blank", /*encrypted=*/false, /*blank=*/true);
+    TestWalletCreationProgress(node, "encrypted-blank", /*encrypted=*/true, /*blank=*/true);
 }
 
 void TestGUITransactionRules(interfaces::Node& node)

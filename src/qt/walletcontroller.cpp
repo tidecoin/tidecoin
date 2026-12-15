@@ -114,19 +114,20 @@ void WalletController::closeAllWallets(QWidget* parent)
     }
 }
 
+WalletModel* WalletController::findWallet(const std::string& name) const
+{
+    for (WalletModel* model : m_wallets) {
+        if (model->wallet().getWalletName() == name) return model;
+    }
+    return nullptr;
+}
+
 WalletModel* WalletController::getOrCreateWallet(std::unique_ptr<interfaces::Wallet> wallet)
 {
     QMutexLocker locker(&m_mutex);
 
     // Return model instance if exists.
-    if (!m_wallets.empty()) {
-        std::string name = wallet->getWalletName();
-        for (WalletModel* wallet_model : m_wallets) {
-            if (wallet_model->wallet().getWalletName() == name) {
-                return wallet_model;
-            }
-        }
-    }
+    if (auto* model = findWallet(wallet->getWalletName())) return model;
 
     // Instantiate model and register it.
     WalletModel* wallet_model = new WalletModel(std::move(wallet), m_client_model, m_platform_style,
@@ -349,12 +350,18 @@ void OpenWalletActivity::open(const std::string& path)
         tr("Opening Wallet <b>%1</b>…").arg(name.toHtmlEscaped()));
 
     QTimer::singleShot(0, worker(), [this, path] {
-        auto wallet{node().walletLoader().loadWallet(path, m_warning_message)};
-
-        if (wallet) {
-            m_wallet_model = m_wallet_controller->getOrCreateWallet(std::move(*wallet));
-        } else {
-            m_error_message = util::ErrorString(wallet);
+        // A creation queued ahead of this open may have registered the model already.
+        {
+            QMutexLocker locker(&m_wallet_controller->m_mutex);
+            m_wallet_model = m_wallet_controller->findWallet(path);
+        }
+        if (!m_wallet_model) {
+            auto wallet{node().walletLoader().loadWallet(path, m_warning_message)};
+            if (wallet) {
+                m_wallet_model = m_wallet_controller->getOrCreateWallet(std::move(*wallet));
+            } else {
+                m_error_message = util::ErrorString(wallet);
+            }
         }
 
         QTimer::singleShot(0, this, &OpenWalletActivity::finish);
