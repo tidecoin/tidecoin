@@ -2172,6 +2172,77 @@ BOOST_AUTO_TEST_CASE(pqhd_cache_seed_mismatch_rejected_without_rewrite)
     }
 }
 
+BOOST_AUTO_TEST_CASE(pqhd_cache_validation_with_load_warnings)
+{
+    for (const auto warning : {DBErrors::NONCRITICAL_ERROR, DBErrors::NEED_RESCAN}) {
+        const auto& record = warning == DBErrors::NONCRITICAL_ERROR ? DBKeys::ORDERPOSNEXT : DBKeys::TX;
+        for (bool encrypted : {false, true}) {
+            BOOST_TEST_CONTEXT(record << " encrypted=" << encrypted) {
+                const auto path = m_args.GetDataDirBase() / fs::PathFromString(strprintf("cache-warning-%s-%d", record, encrypted));
+                auto wallet = Open(path);
+                WITH_LOCK(wallet->cs_wallet, wallet->SetWalletFlag(WALLET_FLAG_DESCRIPTORS));
+                WITH_LOCK(wallet->cs_wallet, wallet->SetupDescriptorScriptPubKeyMans());
+                if (encrypted) {
+                    BOOST_REQUIRE(wallet->EncryptWallet(SecureString{"pass"}));
+                    BOOST_REQUIRE(wallet->Unlock(SecureString{"pass"}));
+                }
+                auto* manager = dynamic_cast<DescriptorScriptPubKeyMan*>(wallet->GetScriptPubKeyMan(OutputType::BECH32, false));
+                BOOST_REQUIRE(manager);
+                BOOST_REQUIRE(WITH_LOCK(wallet->cs_wallet, return manager->TopUp(2)));
+                const auto descriptor = WITH_LOCK(manager->cs_desc_man, return manager->GetWalletDescriptor());
+                CPubKey zero, one;
+                BOOST_REQUIRE(descriptor.cache.GetCachedDerivedPubKey(0, 0, zero));
+                BOOST_REQUIRE(descriptor.cache.GetCachedDerivedPubKey(0, 1, one));
+                DescriptorCache swapped;
+                swapped.CacheDerivedPubKey(0, 0, one);
+                swapped.CacheDerivedPubKey(0, 1, zero);
+                BOOST_REQUIRE(WalletBatch(wallet->GetDatabase()).WriteDescriptorCacheItems(descriptor.id, swapped));
+                {
+                    auto batch = wallet->GetDatabase().MakeBatch();
+                    // Make an accidental version update visible in the record comparison.
+                    BOOST_REQUIRE(batch->Erase(DBKeys::VERSION));
+                    if (warning == DBErrors::NONCRITICAL_ERROR) {
+                        BOOST_REQUIRE(batch->Write(DBKeys::ORDERPOSNEXT, uint8_t{0})); // Truncated int64_t.
+                    } else {
+                        // A readable transaction under the wrong txid requests a rescan.
+                        CMutableTransaction tx;
+                        tx.vin.emplace_back(Txid::FromUint256(uint256::ONE), 0);
+                        tx.vout.emplace_back(1, CScript{} << OP_TRUE);
+                        const CWalletTx wtx{MakeTransactionRef(tx), TxStateInactive{}};
+                        BOOST_REQUIRE(batch->Write(std::make_pair(DBKeys::TX, Txid{}), wtx));
+                    }
+                }
+
+                const auto reload = [&] {
+                    const auto records = ReadRecords(wallet->GetDatabase());
+                    wallet.reset();
+                    wallet = std::make_unique<CWallet>(m_node.chain.get(), "", std::make_unique<FailingDatabase>(path));
+                    wallet->m_keypool_size = 1;
+                    const auto result = wallet->LoadWallet();
+                    BOOST_CHECK(records == ReadRecords(wallet->GetDatabase()));
+                    return result;
+                };
+                if (encrypted) {
+                    BOOST_REQUIRE(reload() == warning);
+                    BOOST_CHECK(wallet->IsLocked());
+                    BOOST_CHECK_THROW(wallet->Unlock(SecureString{"pass"}), WalletOperationError);
+                    BOOST_CHECK(wallet->IsLocked());
+                    continue;
+                }
+
+                BOOST_CHECK(reload() == DBErrors::CORRUPT);
+                // Restore only the cache, keeping the same damaged record.
+                BOOST_REQUIRE(WalletBatch(wallet->GetDatabase()).WriteDescriptorCacheItems(descriptor.id, descriptor.cache));
+                BOOST_REQUIRE(reload() == warning);
+                manager = dynamic_cast<DescriptorScriptPubKeyMan*>(wallet->GetScriptPubKeyMan(OutputType::BECH32, false));
+                BOOST_REQUIRE(manager);
+                BOOST_CHECK(manager->IsCacheVerified());
+                BOOST_CHECK(WITH_LOCK(wallet->cs_wallet, return manager->GetNewDestination(OutputType::BECH32)));
+            }
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(pqhd_locked_reload_issues_cached_addresses_durably)
 {
     const auto path = m_args.GetDataDirBase() / "cache-locked-issuance";

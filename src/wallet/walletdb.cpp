@@ -1150,12 +1150,13 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
         result = DBErrors::CORRUPT;
     }
 
-    // Any wallet corruption at all: skip any rewriting or
-    // upgrading, we don't want to make it worse.
+    // Validate PQHD caches before returning warnings that still allow the wallet to open.
+    // Skip any rewriting or upgrading if there were any errors.
+    if (result == DBErrors::LOAD_OK || result == DBErrors::NONCRITICAL_ERROR || result == DBErrors::NEED_RESCAN) {
+        if (!pwallet->ValidatePQHDCaches()) return DBErrors::CORRUPT;
+    }
     if (result != DBErrors::LOAD_OK)
         return result;
-
-    if (!pwallet->ValidatePQHDCaches()) return DBErrors::CORRUPT;
 
     if (!has_last_client || last_client != CLIENT_VERSION) // Update
         m_batch->Write(DBKeys::VERSION, CLIENT_VERSION);
