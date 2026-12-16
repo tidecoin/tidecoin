@@ -984,6 +984,9 @@ class TestNodeCLI():
                 raise JSONRPCException(dict(code=int(code), message=message))
             # Ignore cli_stdout, raise with cli_stderr
             raise subprocess.CalledProcessError(returncode, p_args, output=cli_stderr)
+        # tidecoin-cli prints strings unquoted, so a hex seed can look like a JSON number.
+        if clicommand == "exportpqhdseed":
+            return cli_stdout.rstrip("\n")
         try:
             if not cli_stdout.strip():
                 return None
