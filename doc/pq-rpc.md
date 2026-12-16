@@ -13,6 +13,7 @@ particular AuxPoW merge-mining flows and PQHD wallet policy/seed management.
 | `setpqhdpolicy` | Wallet RPC (`wallet`) | Set default PQ scheme policy for receive/change addresses. |
 | `listpqhdseeds` | Wallet RPC (`wallet`) | List PQHD seeds tracked by the wallet. |
 | `createpqhdseed` | Wallet RPC (`wallet`) | Generate and save a random 32-byte PQHD seed, returning only its ID. |
+| [`exportpqhdseed`](#exportpqhdseed) | Wallet RPC (`wallet`) | Export one PQHD master seed by ID for use with `importpqhdseed`. |
 | `importpqhdseed` | Wallet RPC (`wallet`) | Import a 32-byte PQHD master seed. |
 | `setpqhdseed` | Wallet RPC (`wallet`) | Select default PQHD seed ids for receive/change derivation. |
 | `removepqhdseed` | Wallet RPC (`wallet`) | Remove a non-default, unreferenced PQHD seed. |
@@ -180,19 +181,61 @@ provision the eligible descriptors without requiring a reload. Make a new backup
 after encryption and after adding or selecting a new seed. First encryption of
 a non-blank wallet instead performs replacement-seed setup, as described above.
 
+### `exportpqhdseed`
+
+**The result is a plaintext secret.** Anyone with it can derive the private
+keys for that seed. Use a trusted local machine and a private terminal.
+Keep the output out of logs, screenshots, chat and shell history. Store it
+securely offline. Changing the wallet passphrase cannot revoke an export.
+
+Run `listpqhdseeds` and choose the exact `seed_id` you need. Replace
+`<seed_id>` below with that identifier. For an encrypted wallet, enter the
+passphrase at the prompt and lock the wallet again after export. Skip the
+unlock and lock commands for an unencrypted wallet.
+
+```bash
+tidecoin-cli -rpcwallet="wallet-01" listpqhdseeds
+tidecoin-cli -rpcwallet="wallet-01" -stdinwalletpassphrase walletpassphrase 120
+tidecoin-cli -rpcwallet="wallet-01" exportpqhdseed "<seed_id>"
+tidecoin-cli -rpcwallet="wallet-01" walletlock
+```
+
+The RPC returns a single string containing the 32 seed bytes as 64 lowercase
+hexadecimal characters. The ID has the same length but cannot restore the
+seed. Export accepts historical and nondefault IDs. It leaves the wallet's
+address indexes, defaults and unlock deadline unchanged.
+
+Anyone with permission to call this RPC can export seeds while the wallet
+is unlocked. If a service only needs public wallet data, restrict its
+[RPC access](JSON-RPC-interface.md) or use a watch-only wallet.
+
+| Error | Meaning |
+|---|---|
+| `-8` | The ID must be exactly 64 hexadecimal characters. |
+| `-13` | Unlock the encrypted wallet first. |
+| `-4` | The seed is unknown or unavailable, or the wallet is watch-only or uses an external signer. |
+
+Use `backupwallet` for a complete wallet backup. A wallet can have several
+seeds, including older ones still needed to spend funds. For a manual
+rebuild, preserve every required seed, descriptor, range, next index,
+timestamp and separately imported key. See [seed and descriptor
+recovery](design/pqhd.md#124-seed-and-descriptor-recovery).
+
 ### `importpqhdseed`
 
 Import a 32-byte PQHD master seed (idempotent for existing seeds).
-Use seed bytes from your own private backup. The placeholder below must be
-replaced with those 32 bytes encoded as 64 hexadecimal characters; it is not a
-seed you can import as written. Do not use seeds copied from public examples for
-funded wallets. To generate new seed material, use `createpqhdseed` instead.
+Use the 64 hexadecimal characters from `exportpqhdseed` or your own private
+backup. Use `-stdin` to avoid putting the secret in shell history or the
+process argument list. Supply one line followed by EOF. Interactive input
+may be visible on screen. Unlock the destination wallet first if encrypted.
 
 ```bash
-tidecoin-cli -rpcwallet="<wallet>" importpqhdseed "<your_private_32_byte_seed_hex>"
+tidecoin-cli -rpcwallet="restored-wallet" -stdin importpqhdseed
 ```
 
-Returns derived `seed_id` and whether a new record was inserted.
+Check that the returned `seed_id` matches the original. The `inserted` flag
+reports whether the wallet added a new seed record. Importing the seed alone
+does not restore historical addresses or scan for payments.
 
 ### `setpqhdseed`
 

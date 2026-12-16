@@ -93,6 +93,9 @@ public key derived from the private bytes; inconsistent pairs are rejected.
 `dumpprivkey TARGET {"format":"legacy"}` exports this v0.18.3 layout for
 Falcon-512. The default `privonly` export remains available for all five schemes.
 
+To back up the PQHD master seed from which a child key was derived, see
+[`exportpqhdseed`](pq-rpc.md#exportpqhdseed). A WIF export covers only one key.
+
 For an address target, `dumpprivkey` supports P2PKH, P2WPKH, P2SH-P2WPKH, and
 native `wsh512(pk(KEY))`. It resolves the key from the wallet's script, including
 PQHD-derived child keys. Multisig and other script addresses are not supported.

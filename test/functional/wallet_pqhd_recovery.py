@@ -34,8 +34,7 @@ class PQHDRecoveryTest(BitcoinTestFramework):
         self.generate(node, 101)
         node.createwallet('original', blank=True)
         original = node.get_wallet_rpc('original')
-        seeds = ['31' * 32, '32' * 32]
-        seed_ids = [original.importpqhdseed(seed)['seed_id'] for seed in seeds]
+        seed_ids = [original.createpqhdseed()['seed_id'] for _ in range(2)]
 
         def key(seed, scheme, account, branch):
             return f'pqhd({seed})/10007h/6868h/{scheme}h/{account}h/{branch}h/*h'
@@ -73,6 +72,8 @@ class PQHDRecoveryTest(BitcoinTestFramework):
             assert 'pqhd(' not in desc
         metadata = list(entries(original).values())
         assert_equal(len(metadata), len(requests))
+        seeds = [original.exportpqhdseed(seed_id) for seed_id in seed_ids]
+        assert_equal(list(entries(original).values()), metadata)
         # Historical activity is older than the two-hour timestamp window.
         payment_time = node.getblockheader(node.getbestblockhash())['time']
         node.setmocktime(payment_time + 10800)
@@ -118,7 +119,7 @@ class PQHDRecoveryTest(BitcoinTestFramework):
         assert_equal(watch.getbalance(), len(addresses))
         assert_equal(watch.listpqhdseeds(), [])
         assert not watch.getwalletinfo()['private_keys_enabled']
-        assert_raises_rpc_error(-4, 'disabled', watch.importpqhdseed, seeds[0])
+        assert_raises_rpc_error(-4, 'disabled', watch.importpqhdseed, '31' * 32)
         # Provision one further fixed script; no fresh PQHD derivation is available to watch.
         parent = metadata[0]['desc']
         extra = original.deriveaddresses(parent, [14, 14])[0]

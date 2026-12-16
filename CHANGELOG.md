@@ -10,6 +10,8 @@ Wallet maintenance release. See the [release notes](doc/release-notes.md)
 for upgrade and recovery instructions and the [release history](https://github.com/tidecoin/tidecoin/releases)
 for publication dates.
 
+- Add [`exportpqhdseed`](doc/pq-rpc.md#exportpqhdseed) to export a selected
+  PQHD master seed in the format accepted by `importpqhdseed`.
 - Show progress during encrypted wallet creation. Opening a wallet that
   finished loading while the request was queued now selects it in the GUI.
 - Warn when restoring an encrypted wallet that payments beyond the backup's

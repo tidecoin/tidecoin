@@ -1,9 +1,8 @@
 # Tidecoin v1.0.1 Release Notes
 
-Tidecoin 1.0.1 fixes a duplicate wallet open in the GUI, adds recovery
-guidance when restoring encrypted wallets and checks cached PQHD keys more
-consistently. It preserves the wallet format, network protocol and consensus
-rules.
+Tidecoin 1.0.1 adds PQHD master seed export, fixes a duplicate wallet open
+in the GUI and improves encrypted backup recovery guidance. The wallet
+format, network protocol and consensus rules are unchanged.
 
 [Downloads and release history](https://github.com/tidecoin/tidecoin/releases) ·
 [Changelog](../CHANGELOG.md) · [Report a bug](https://github.com/tidecoin/tidecoin/issues)
@@ -22,6 +21,16 @@ Nodes already on the v1.0.0 testnet can continue with their existing data.
 If you are upgrading from a legacy release, read the
 [v1.0.0 upgrade instructions](https://github.com/tidecoin/tidecoin/blob/v1.0.0/doc/release-notes.md#how-to-upgrade),
 including the instructions for the earlier testnet restart.
+
+## Exporting a PQHD master seed
+
+The new [`exportpqhdseed` RPC](pq-rpc.md#exportpqhdseed) exports one seed
+selected by its ID from `listpqhdseeds`. It works with `importpqhdseed`.
+Encrypted wallets must be unlocked first.
+
+**The result is a plaintext secret.** Review which clients have wallet RPC
+access before upgrading. Keep using `backupwallet` for complete backups.
+One seed does not include other seeds, descriptors or separately imported keys.
 
 ## Restoring an encrypted wallet
 

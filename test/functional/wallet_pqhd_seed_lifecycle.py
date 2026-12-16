@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Verify PQHD seed import/list/select/remove lifecycle behavior."""
+"""Verify PQHD seed import/export/list/select/remove lifecycle behavior."""
 
 from decimal import Decimal
 import re
@@ -58,7 +58,7 @@ class WalletPQHDSeedLifecycleTest(BitcoinTestFramework):
         assert initial[0]["default_change"]
 
         self.log.info("Import two deterministic seeds; re-import is idempotent")
-        seed_a_hex = "11" * 32
+        seed_a_hex = bytes(range(32)).hex()
         seed_b_hex = "22" * 32
         imported_a = wallet.importpqhdseed(seed_a_hex)
         assert imported_a["inserted"]
@@ -67,6 +67,15 @@ class WalletPQHDSeedLifecycleTest(BitcoinTestFramework):
         assert_equal(imported_a_again["seed_id"], imported_a["seed_id"])
         imported_b = wallet.importpqhdseed(seed_b_hex)
         assert imported_b["inserted"]
+
+        self.log.info("Export requires an explicit ID and preserves leading zeroes and byte order")
+        assert_raises_rpc_error(-1, "exportpqhdseed", wallet.exportpqhdseed)
+        for invalid in ("", "ab" * 31, "cd" * 33, "x" * 64):
+            assert_raises_rpc_error(-8, "seed_id must be 64 hexadecimal characters", wallet.exportpqhdseed, invalid)
+        assert_raises_rpc_error(-4, "PQHD seed not found", wallet.exportpqhdseed, "00" * 32)
+        with self.nodes[0].assert_debug_log([], unexpected_msgs=[seed_a_hex]):
+            assert_equal(wallet.exportpqhdseed(seed_id=imported_a["seed_id"]), seed_a_hex)
+        assert_equal(wallet.exportpqhdseed(imported_b["seed_id"]), seed_b_hex)
 
         self.log.info("Unknown seed id must be rejected by setpqhdseed")
         assert_raises_rpc_error(
@@ -219,6 +228,22 @@ class WalletPQHDSeedLifecycleTest(BitcoinTestFramework):
             assert imported_locked["inserted"]
         imported_locked_seed = imported_locked["seed_id"]
 
+        self.log.info("Encrypted seed export respects wallet selection, locking and the relock deadline")
+        for seed_id in (locked_default_receive_seed, imported_locked_seed, "00" * 32):
+            assert_raises_rpc_error(-13, "walletpassphrase", locked_wallet.exportpqhdseed, seed_id)
+        with WalletUnlock(locked_wallet, "pass"):
+            deadline = locked_wallet.getwalletinfo()["unlocked_until"]
+            seeds_before = locked_wallet.listpqhdseeds()
+            descriptors_before = locked_wallet.listdescriptors()
+            assert_equal(locked_wallet.exportpqhdseed(imported_locked_seed), "33" * 32)
+            generated = locked_wallet.exportpqhdseed(locked_default_receive_seed)
+            assert re.fullmatch("[0-9a-f]{64}", generated)
+            assert_raises_rpc_error(-4, "PQHD seed not found", locked_wallet.exportpqhdseed, initial_seed_id)
+            assert_equal(locked_wallet.getwalletinfo()["unlocked_until"], deadline)
+            assert_equal(locked_wallet.listpqhdseeds(), seeds_before)
+            assert_equal(locked_wallet.listdescriptors(), descriptors_before)
+        assert_raises_rpc_error(-13, "walletpassphrase", locked_wallet.exportpqhdseed, imported_locked_seed)
+
         self.log.info("Encrypted wallet seed removal requires unlock")
         assert_raises_rpc_error(
             -13,
@@ -237,6 +262,7 @@ class WalletPQHDSeedLifecycleTest(BitcoinTestFramework):
         with WalletUnlock(locked_wallet, "pass"):
             removable_seed = locked_wallet.importpqhdseed("44" * 32)["seed_id"]
             assert locked_wallet.removepqhdseed(removable_seed)["removed"]
+            assert_raises_rpc_error(-4, "PQHD seed not found", locked_wallet.exportpqhdseed, removable_seed)
         assert removable_seed not in {entry["seed_id"] for entry in locked_wallet.listpqhdseeds()}
 
         # An unrelated failure must keep its wallet-error code even when locked.
@@ -282,6 +308,8 @@ class WalletPQHDSeedLifecycleTest(BitcoinTestFramework):
         locked_wallet = self.nodes[0].get_wallet_rpc(locked_wallet_name)
         assert_equal(locked_wallet.getwalletinfo()["unlocked_until"], 0)
         assert_equal(active_bech32_pqhd_descriptors(locked_wallet), locked_active_before)
+        with WalletUnlock(locked_wallet, "pass"):
+            assert locked_wallet.exportpqhdseed(locked_default_receive_seed) == generated
 
     def check_locked_seed_only_reload(self):
         node = self.nodes[0]

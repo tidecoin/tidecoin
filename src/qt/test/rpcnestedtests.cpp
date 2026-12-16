@@ -104,7 +104,7 @@ void RPCNestedTests::rpcNestedTests()
     RPCConsole::RPCParseCommandLine(nullptr, result, "help(encryptwallet(abc, def))", false, &filtered);
     QVERIFY(filtered == "help(encryptwallet(…))");
 
-    for (const std::string command : {"createwallet", "createwalletdescriptor", "migratewallet", "importpqhdseed"}) {
+    for (const std::string command : {"createwallet", "createwalletdescriptor", "migratewallet", "importpqhdseed", "exportpqhdseed"}) {
         RPCConsole::RPCParseCommandLine(nullptr, result, command + "(synthetic_secret)", false, &filtered);
         QVERIFY(filtered == command + "(…)");
         RPCConsole::RPCParseCommandLine(nullptr, result, "help(" + command + "(synthetic_secret))", false, &filtered);

@@ -52,6 +52,7 @@ class PQHDSeedRestrictionsTest(BitcoinTestFramework):
             node.loadwallet(name)
             wallet = node.get_wallet_rpc(name)
             assert_raises_rpc_error(-4, 'Private PQHD seeds are disabled', wallet.importpqhdseed, '11' * 32)
+            assert_raises_rpc_error(-4, 'Private PQHD seeds are disabled', wallet.exportpqhdseed, '00' * 32)
             assert_raises_rpc_error(-4, 'Private PQHD seeds are disabled', wallet.setpqhdseed, '00' * 32)
             assert_raises_rpc_error(-4, 'Private PQHD seeds are disabled', wallet.setpqhdpolicy, 'falcon512', 'falcon512')
             assert_equal(wallet.listpqhdseeds(), [])

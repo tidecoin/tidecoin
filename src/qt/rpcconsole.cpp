@@ -80,6 +80,7 @@ const QStringList historyFilter = QStringList()
     << "createwallet"
     << "createwalletdescriptor"
     << "migratewallet"
+    << "exportpqhdseed" // A seed and its identifier have the same hex length.
     << "importpqhdseed";
 
 }

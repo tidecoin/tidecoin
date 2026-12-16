@@ -54,6 +54,8 @@ class WalletPQHDEncryptionTest(BitcoinTestFramework):
         node.createwallet('authenticated')
         wallet = node.get_wallet_rpc('authenticated')
         address = wallet.getnewaddress('', 'legacy')
+        original_id = seed_defaults(wallet)[0]
+        original_seed = wallet.exportpqhdseed(original_id)
         wallet.importpqhdseed('11' * 32)
         old_seed_ids = {seed['seed_id'] for seed in wallet.listpqhdseeds()}
         result = wallet.encryptwallet('real password')
@@ -68,6 +70,9 @@ class WalletPQHDEncryptionTest(BitcoinTestFramework):
                           if d['active'] and not d['internal'] and d['desc'].startswith('wpkh('))
         assert new_seed_id in descriptor
         wallet.walletpassphrase('real password', 120)
+        # Encryption rotates the default seed. Earlier addresses still need the old one.
+        assert wallet.exportpqhdseed(original_id) == original_seed
+        assert wallet.exportpqhdseed(new_seed_id) != original_seed
         expected = wallet.deriveaddresses(descriptor, [10, 10])
         assert node.verifymessage(address, wallet.signmessage(address, 'before'), 'before')
         assert len(wallet.listpqhdseeds()) >= 3

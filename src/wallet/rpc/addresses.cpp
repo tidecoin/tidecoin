@@ -53,7 +53,7 @@ RPCHelpMan dumpprivkey()
         "Addresses must be P2PKH, P2WPKH, P2SH-P2WPKH, or native wsh512(pk(KEY)).\n"
         "Other script addresses, including multisig, are not supported; use the wallet descriptor if it identifies a single key.\n"
         "A descriptor must identify one distinct public key, regardless of how many private keys the wallet holds.\n"
-        "Only per-address child keys are exported (no master seed export).\n",
+        "For PQHD addresses this exports only the child key. Use exportpqhdseed for the master seed.\n",
         {
             {"target", RPCArg::Type::STR, RPCArg::Optional::NO, "The address or descriptor."},
             {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "", {

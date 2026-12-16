@@ -68,7 +68,8 @@ $ tidecoin-cli -rpcwallet="wallet-01" walletpassphrasechange "oldpassphrase" "ne
 
 The argument passed to `-rpcwallet` is the name of the wallet to be encrypted.
 
-Only the wallet's private key is encrypted. All other wallet information, such as transactions, is still visible.
+Wallet encryption protects PQHD seeds and private keys. Other wallet
+information, such as transactions, remains visible.
 
 The wallet's private key can also be encrypted in the `createwallet` command via the `passphrase` argument:
 
@@ -76,7 +77,11 @@ The wallet's private key can also be encrypted in the `createwallet` command via
 $ tidecoin-cli -named createwallet wallet_name="wallet-01" passphrase="passphrase"
 ```
 
-Note that if the passphrase is lost, all the coins in the wallet will also be lost forever.
+If you forget the passphrase, you cannot unlock this wallet to export its
+seeds. Recovery then depends on an independent backup of the required keys
+and wallet information. A backup made with `backupwallet` needs the same
+passphrase, so it does not help. Without exported seeds or another
+unencrypted copy of the keys, the coins are lost permanently.
 
 ### 1.3 Unlocking the Wallet
 
@@ -94,7 +99,7 @@ To unlock the wallet and allow it to run these operations, the `walletpassphrase
 This command takes the passphrase and an argument called `timeout`, which specifies the time in seconds that the wallet decryption key is stored in memory. After this period expires, the user needs to execute this RPC again.
 
 ```
-$ tidecoin-cli -rpcwallet="wallet-01" walletpassphrase "passphrase" 120
+$ tidecoin-cli -rpcwallet="wallet-01" -stdinwalletpassphrase walletpassphrase 120
 ```
 
 In the GUI, there is no specific menu item to unlock the wallet. When the user sends coins, the passphrase will be prompted automatically.
@@ -115,7 +120,21 @@ This backup file can be stored on one or multiple offline devices, which must be
 
 If the computer has malware, it can compromise the wallet when recovering the backup file. One way to minimize this is to not connect the backup to an online device.
 
-If both the wallet and all backups are lost for any reason, the coins related to this wallet will become permanently inaccessible.
+If the wallet file, every backup and every exported seed are lost, the coins
+in this wallet are permanently inaccessible.
+
+#### Backing up individual PQHD seeds
+
+For a complete wallet backup, keep using `backupwallet` or **Backup Wallet**.
+If you also need a portable copy of a master seed, use `listpqhdseeds` to
+choose its ID and follow the [`exportpqhdseed` instructions](pq-rpc.md#exportpqhdseed).
+**The command displays the secret in plaintext.** Keep it private even if
+your wallet is encrypted.
+
+A wallet can contain more than one seed. Older addresses may still depend
+on a previous seed. Keep the corresponding descriptors and any separately
+imported keys as described in [seed and descriptor recovery](design/pqhd.md#124-seed-and-descriptor-recovery).
+Neither the seed ID nor `listdescriptors true` contains the seed itself.
 
 ### 1.5 Backup Frequency
 

@@ -6,7 +6,10 @@
 #include <tidecoin-build-config.h> // IWYU pragma: keep
 
 #include <core_io.h>
+#include <crypto/hex_base.h>
 #include <key_io.h>
+#include <pq/pqhd_kdf.h>
+#include <pq/pq_scheme.h>
 #include <rpc/server.h>
 #include <rpc/util.h>
 #include <support/cleanse.h>
@@ -18,7 +21,6 @@
 #include <wallet/rpc/wallet.h>
 #include <wallet/wallet.h>
 #include <wallet/walletutil.h>
-#include <pq/pq_scheme.h>
 
 #include <optional>
 
@@ -421,7 +423,7 @@ static RPCHelpMan listpqhdseeds()
 {
     return RPCHelpMan{
         "listpqhdseeds",
-        "List PQHD seeds tracked by this wallet.\n",
+        "List PQHD seed identifiers and metadata. Use exportpqhdseed to back up an individual seed.\n",
         {},
         RPCResult{
             RPCResult::Type::ARR, "", "",
@@ -488,6 +490,43 @@ static RPCHelpMan createpqhdseed()
             UniValue out{UniValue::VOBJ};
             out.pushKV("seed_id", result->ToString());
             return out;
+        },
+    };
+}
+
+static RPCHelpMan exportpqhdseed()
+{
+    return RPCHelpMan{
+        "exportpqhdseed",
+        "Export one PQHD master seed for use with importpqhdseed. Choose its seed_id with listpqhdseeds.\n"
+        "WARNING: The result is a plaintext secret. Anyone with it can derive the private keys for this seed.\n"
+        "Keep it private. Use backupwallet for a complete wallet backup.\n"
+        + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"seed_id", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "Seed identifier returned by listpqhdseeds"},
+        },
+        RPCResult{RPCResult::Type::STR_HEX, "", "The 32-byte master seed encoded as 64 hexadecimal characters"},
+        RPCExamples{
+            HelpExampleCli("exportpqhdseed", "\"<seed_id>\"")
+            + HelpExampleRpc("exportpqhdseed", "\"<seed_id>\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue {
+            const auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+
+            const auto seed_id = uint256::FromHex(request.params[0].get_str());
+            if (!seed_id) throw JSONRPCError(RPC_INVALID_PARAMETER, "seed_id must be 64 hexadecimal characters");
+
+            LOCK(wallet->cs_wallet);
+            if (wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS | WALLET_FLAG_EXTERNAL_SIGNER)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "Private PQHD seeds are disabled for this wallet");
+            }
+            EnsureWalletIsUnlocked(*wallet);
+            const auto seed = wallet->GetPQHDSeed(*seed_id);
+            if (!seed || pqhd::ComputeSeedID32AsUint256(seed->Span()) != *seed_id) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "PQHD seed not found or unavailable in this wallet");
+            }
+            return HexStr(seed->Span());
         },
     };
 }
@@ -1103,6 +1142,7 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &sendtoaddress},
         {"wallet", &setlabel},
         {"wallet", &listpqhdseeds},
+        {"wallet", &exportpqhdseed},
         {"wallet", &importpqhdseed},
         {"wallet", &createpqhdseed},
         {"wallet", &setpqhdpolicy},

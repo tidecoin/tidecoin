@@ -564,6 +564,7 @@ Primary PQHD wallet RPCs:
 
 - `setpqhdpolicy`
 - `listpqhdseeds`
+- `exportpqhdseed`
 - `importpqhdseed`
 - `createpqhdseed`
 - `setpqhdseed`
@@ -721,6 +722,12 @@ alone does not rotate an existing wallet's defaults. A backup made before seed
 generation cannot recover the new seed; retain a backup made after selection.
 
 ### 12.4 Seed and descriptor recovery
+
+[`exportpqhdseed`](../pq-rpc.md#exportpqhdseed) takes one explicit seed ID
+from `listpqhdseeds`. It returns the original 32 seed bytes in hex order for
+`importpqhdseed`. The wallet must hold that seed and be unlocked. The RPC
+checks the seed against its ID before returning it. The result contains no
+wallet encryption key, passphrase or descriptor metadata.
 
 `importpqhdseed` stores secret material and returns its identifier. It does not
 register the seed's historical scripts or scan the blockchain. Its `inserted`

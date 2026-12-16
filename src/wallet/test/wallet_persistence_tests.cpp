@@ -13,6 +13,7 @@
 #include <pq/pqhd_kdf.h>
 #include <pq/pq_scheme.h>
 #include <rpc/request.h>
+#include <rpc/server.h>
 #include <rpc/util.h>
 #include <scheduler.h>
 #include <script/descriptor.h>
@@ -32,6 +33,7 @@
 #include <wallet/external_signer_scriptpubkeyman.h>
 #endif
 #include <wallet/migrate.h>
+#include <wallet/rpc/wallet.h>
 #include <wallet/sqlite.h>
 #include <wallet/test/util.h>
 #include <wallet/wallet.h>
@@ -41,6 +43,7 @@
 #include <boost/test/unit_test.hpp>
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <functional>
@@ -1063,6 +1066,42 @@ BOOST_AUTO_TEST_CASE(empty_encrypted_wallet_rejects_wrong_length_master_key)
     wallet = Open(path);
     BOOST_REQUIRE(wallet->Unlock(new_pass));
     BOOST_REQUIRE(wallet->GetPQHDSeed(seed_id));
+}
+
+BOOST_AUTO_TEST_CASE(pqhd_seed_export_checks_identity_without_writes)
+{
+    std::shared_ptr<CWallet> wallet{Open(m_args.GetDataDirBase() / "export-seed")};
+    WalletContext context;
+    context.args = &m_args;
+    context.chain = m_node.chain.get();
+    WITH_LOCK(wallet->cs_wallet, wallet->SetWalletFlag(WALLET_FLAG_DESCRIPTORS | WALLET_FLAG_BLANK_WALLET));
+    const auto id = WITH_LOCK(wallet->cs_wallet, return wallet->CreatePQHDSeed());
+    BOOST_REQUIRE(id);
+    BOOST_REQUIRE(AddWallet(context, wallet));
+    JSONRPCRequest request;
+    request.context = &context;
+    request.strMethod = "exportpqhdseed";
+    request.params = UniValue{UniValue::VARR};
+    request.params.push_back(id->ToString());
+    const auto commands = GetWalletRPCCommands();
+    const auto command = std::ranges::find(commands, request.strMethod, &CRPCCommand::name);
+    BOOST_REQUIRE(command != commands.end());
+    const auto before = ReadRecords(wallet->GetDatabase());
+    const auto state = WalletReconciliationTestAccess::Snapshot(*wallet);
+
+    // Supply a different, correctly sized seed under the requested ID.
+    std::map<uint256, CKeyingMaterial> replacement{{*id, CKeyingMaterial(32, 0x42)}};
+    WalletReconciliationTestAccess::SwapSeeds(*wallet, replacement);
+    UniValue result;
+    BOOST_CHECK_EXCEPTION(command->actor(request, result, true), UniValue,
+        [](const auto& e) { return e["code"].template getInt<int>() == RPC_WALLET_ERROR; });
+    BOOST_CHECK(result.isNull());
+    WalletReconciliationTestAccess::SwapSeeds(*wallet, replacement);
+    BOOST_REQUIRE(command->actor(request, result, true));
+    BOOST_CHECK(result.get_str().size() == 64);
+    BOOST_CHECK(before == ReadRecords(wallet->GetDatabase()));
+    BOOST_CHECK(state == WalletReconciliationTestAccess::Snapshot(*wallet));
+    RemoveWallet(context, wallet, std::nullopt);
 }
 
 BOOST_AUTO_TEST_CASE(generated_pqhd_seeds_survive_failures_and_reload)
